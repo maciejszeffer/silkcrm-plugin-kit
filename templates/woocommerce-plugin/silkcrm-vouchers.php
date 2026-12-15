@@ -20,9 +20,12 @@ $silkcrm_enqueue = static function (string $hook): callable {
         as_enqueue_async_action($hook, [(int) $order_id, 1], 'silkcrm', true);
     };
 };
-add_action('woocommerce_order_status_processing', $silkcrm_enqueue('silkcrm_issue_vouchers'));
+// Nie „processing”: płatność za pobraniem wchodzi w ten stan, zanim klientka zapłaci.
+add_action('woocommerce_payment_complete', $silkcrm_enqueue('silkcrm_issue_vouchers'));
 add_action('woocommerce_order_status_completed', $silkcrm_enqueue('silkcrm_issue_vouchers'));
-add_action('woocommerce_order_fully_refunded', $silkcrm_enqueue('silkcrm_void_vouchers'));
+foreach (['woocommerce_order_fully_refunded', 'woocommerce_order_status_cancelled', 'woocommerce_order_status_failed'] as $silkcrm_hook) {
+    add_action($silkcrm_hook, $silkcrm_enqueue('silkcrm_void_vouchers'));
+}
 add_action('woocommerce_order_partially_refunded', static function ($order_id): void {
     $order = wc_get_order($order_id);
     if ($order && SilkCRM_Voucher_Sync::has_vouchers($order)) {

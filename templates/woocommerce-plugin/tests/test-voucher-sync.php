@@ -50,10 +50,11 @@ final class WC_Order_Item_Product
 final class WC_Order
 {
     public array $notes = [];
-    public function __construct(private int $id, private array $items, private string $currency = 'PLN', private string $phone = '500100200') {}
+    public function __construct(private int $id, private array $items, private string $currency = 'PLN', private string $phone = '500100200', private bool $paid = true) {}
     public function get_id(): int { return $this->id; }
     public function get_order_number(): string { return (string) $this->id; }
     public function is_paid(): bool { return true; }
+    public function get_date_paid(): ?string { return $this->paid ? '2026-11-06' : null; }
     public function get_currency(): string { return $this->currency; }
     public function get_items(): array { return $this->items; }
     public function get_billing_phone(): string { return $this->phone; }
@@ -100,6 +101,11 @@ same(['void', 'void'], array_column($vouchers(501), 'status'), 'pełny zwrot uni
 $orders[502] = new WC_Order(502, [21 => new WC_Order_Item_Product(true, 1, 100.0, 100.0)], 'EUR');
 SilkCRM_Voucher_Sync::run_issue(502);
 same([], $vouchers(502), 'obca waluta');
+
+// „Za pobraniem”: status mówi „opłacone”, ale daty zapłaty nie ma.
+$orders[505] = new WC_Order(505, [51 => new WC_Order_Item_Product(true, 1, 100.0, 100.0)], paid: false);
+SilkCRM_Voucher_Sync::run_issue(505);
+same([], $vouchers(505), 'bez wpłaty nie ma vouchera');
 
 $orders[503] = new WC_Order(503, [31 => new WC_Order_Item_Product(true, 1, 9000.0, 9000.0)]);
 SilkCRM_Voucher_Sync::run_issue(503);

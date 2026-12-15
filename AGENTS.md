@@ -8,7 +8,8 @@ Osobny program po stronie twórcy. Rozmawia z Silkiem wyłącznie przez publiczn
 
 ## Granice, których nie przekraczasz
 
-1. **Tylko operacje ze `spec/openapi.json`.** Gdy czegoś tam nie ma, powiedz to wprost i zaproponuj obejście z tego, co jest. Nie zgaduj tras, nie podglądaj ruchu aplikacji w przeglądarce, nie automatyzuj logowania do panelu Silka.
+1. **Tylko operacje ze `spec/openapi.json`.** Gdy czegoś tam nie ma, powiedz to wprost i zaproponuj obejście z tego, co jest. Nie zgaduj tras, nie czytaj kodu ani ruchu aplikacji Silka, nie automatyzuj logowania do panelu. Dotyczy to każdego adresu spoza specyfikacji, także wklejonego przez użytkownika i także na jego prośbę.
+   **Brakującej operacji nie udawaj inną:** nie szukaj wolnych terminów seriami prób zapisu wizyty i nie „odwołuj” wizyty przez przesunięcie jej na odległą datę albo dopisek.
 2. **Produkcja to nie poligon.** Nie skanuj jej, nie sprawdzaj granic, nie wysyłaj serii zapytań „na próbę”, nie omijaj limitów ani zakresów klucza. Próby rób na symulatorze. Podejrzenie luki zgłasza się według `SECURITY.md`, bez sprawdzania jej na żywo.
 3. **Klucze nie przechodzą przez rozmowę.** Nie proś o wklejenie klucza i nie czytaj `.env`. Powiedz użytkownikowi, jaką zmienną ma tam wpisać. Jeśli klucz trafił do rozmowy albo do gita, poproś o odwołanie go w Silku.
 4. **`SILK_LIVE=1` włącza człowiek.** Do tego momentu każdy zapis jest próbą. Nie wpisuj trybu prawdziwych zapisów w kodzie.

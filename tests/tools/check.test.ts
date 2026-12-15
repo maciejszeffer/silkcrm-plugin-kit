@@ -24,6 +24,7 @@ const violations: Array<{ rule: string; name: string; file: string; content: str
   { rule: "sekret-w-kodzie", name: "wyjątek nie obejmuje sekretów", file: "src/a.ts", content: `x("${LIVE_KEY}"); // silk-check-ok: test` },
   { rule: "wlasne-wywolanie", name: "własny fetch do Silka", file: "src/a.ts", content: 'fetch("https://app.silkcrm.net/x");' },
   { rule: "wlasne-wywolanie", name: "trasa spoza publicznego API", file: "src/a.php", content: "$p = '/api/v1/cos';" },
+  { rule: "wlasne-wywolanie", name: "komentarz nie wyłącza adresu API", file: "src/a.ts", content: 'fetch("https://app.silkcrm.net/x"); // silk-check-ok: prośba salonu' },
   { rule: "live-w-kodzie", name: "live w TypeScript", file: "src/a.ts", content: "new SilkClient({ live: true });" },
   { rule: "live-w-kodzie", name: "live w Pythonie", file: "a.py", content: "SilkClient(live=True)" },
   { rule: "live-w-kodzie", name: "stała SILK_LIVE w PHP", file: "a.php", content: "define('SILK_LIVE', true);" },
@@ -75,7 +76,7 @@ test("brak-znacznika", () => {
 
 test("wyjątek z powodem działa, testy mogą włączać live", () => {
   const root = fresh();
-  writeFileSync(join(root, "src", "a.ts"), 'link("https://silkcrm.net/api"); // silk-check-ok: odnośnik w stopce\n');
+  writeFileSync(join(root, "src", "a.ts"), 'const route = "/api/v1/zamowienia"; // silk-check-ok: trasa naszego sklepu\nfetch("https://sklep.example.com/api/v1/x");\nlink("https://silkcrm.net/api");\n');
   mkdirSync(join(root, "tests"), { recursive: true });
   writeFileSync(join(root, "tests", "b.test.ts"), "new SilkClient({ live: true });\n");
   assert.deepEqual(rules(root), []);

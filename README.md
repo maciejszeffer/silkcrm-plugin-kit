@@ -21,7 +21,7 @@ Potrzebny jest Node 22.18 lub nowszy. Bez `npm install`: zestaw nie ma zależno�
 | Wizyty | zapis i zmiana wizyty |
 | Zdarzenia | 9 typów webhooków: wizyty, klientki, płatności, opinie, leady |
 
-**Czego API jeszcze nie ma:** odczytu kalendarza i wolnych terminów, odwoływania wizyt, zmiany usług i grafików, odczytu danych klientek. Pełna lista operacji: [spec/openapi.json](spec/openapi.json), dokumentacja: [silkcrm.net/api](https://silkcrm.net/api).
+**Czego API jeszcze nie ma:** odczytu kalendarza i wolnych terminów, odwoływania wizyt, zmiany usług i grafików, odczytu danych klientek. Wolne terminy klientka widzi na stronie rezerwacji online salonu: możesz do niej prowadzić linkiem, który poda Ci salon. Pełna lista operacji: [spec/openapi.json](spec/openapi.json), dokumentacja: [silkcrm.net/api](https://silkcrm.net/api).
 
 Dostęp przez API jest w planie Pro i wyższych. Klucz tworzy salon.
 

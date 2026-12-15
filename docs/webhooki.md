@@ -25,6 +25,7 @@ const event = verifyWebhook({ secret, rawBody, headers });
 - Trzy próby: od razu, po około minucie i po około 5 minutach. Każda ma ten sam identyfikator dostawy i nowy czas.
 - Po trzeciej nieudanej próbie Silk **wyłącza webhook** i zawiadamia salon. Nieudane dostawy nie wracają, więc obserwuj swój serwer.
 - Kolejność nie jest gwarantowana. „Zmieniono” może przyjść przed „utworzono”.
+- Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty.
 - W `data` są identyfikatory, a nie dane klientek. `data` może dostać nowe pola: ignoruj nieznane.
 
 ## Test bez Silka

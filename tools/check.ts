@@ -2,7 +2,7 @@
  * Kontrola wtyczki przed uruchomieniem na prawdziwym kluczu: `npm run check -- plugins/moja-wtyczka`.
  * Łapie typowe pomyłki. Nie zastępuje przeglądu kodu ani kontroli po stronie Silka.
  *
- * Wyjątek dla pojedynczej linii (poza sekretami): komentarz `silk-check-ok: powód` w tej linii.
+ * Wyjątek dla pojedynczej linii (poza sekretami i adresem API Silka): komentarz `silk-check-ok: powód` w tej linii.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -19,8 +19,10 @@ const SKIPPED_DIRS = new Set(["node_modules", "vendor", ".git", "__pycache__", "
 const ALLOW = /silk-check-ok:\s*\S+/;
 
 const SECRET = /silk_live_[A-Za-z0-9_-]{6,}|silk_sig_[a-f0-9]{16,}/;
-const LINE_RULES: Array<{ rule: string; pattern: RegExp; message: string; testsAllowed?: boolean }> = [
-  { rule: "wlasne-wywolanie", pattern: /silkcrm\.net|\/api\/(rest\/)?v\d/, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Inne trasy nie są publicznym API i mogą zniknąć bez zapowiedzi." },
+const LINE_RULES: Array<{ rule: string; pattern: RegExp; message: string; testsAllowed?: boolean; noException?: boolean }> = [
+  { rule: "wlasne-wywolanie", pattern: /app\.silkcrm\.net|\/api\/rest\/v\d/, noException: true, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Tej reguły nie da się wyłączyć komentarzem." },
+  // Ścieżka bez domeny. Pełny adres innego systemu z /api/v1 jest w porządku.
+  { rule: "wlasne-wywolanie", pattern: /(?<!https?:\/\/[^\s'"`]*)\/api\/v\d/, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Inne trasy nie są publicznym API i mogą zniknąć bez zapowiedzi." },
   { rule: "live-w-kodzie", pattern: /\blive['\x22]?\s*(=>|[:=])\s*(true|1)\b|SILK_LIVE['"]?\s*[,=:]\s*['"]?(true|1)\b/i, message: "Tryb prawdziwych zapisów włącza człowiek w konfiguracji (SILK_LIVE=1), nie kod.", testsAllowed: true },
   { rule: "tls-wylaczony", pattern: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|verify\s*=\s*False|_create_unverified_context|CURLOPT_SSL_VERIFY(PEER|HOST)\s*(,|=>)\s*(false|0)|['"]sslverify['"]\s*=>\s*false/, message: "Nie wyłączaj sprawdzania certyfikatu: klucz API trafiłby do każdego, kto podsłuchuje połączenie." },
 ];
@@ -65,8 +67,9 @@ export function checkPlugin(directory: string): Finding[] {
       // Liczy się wywołanie, nie import ani wzmianka w komentarzu.
       if (/(verifyWebhook|verify_webhook|Webhook::verify)\s*\(/.test(line) && !/^\s*(\/\/|#|\*|\/\*)/.test(line)) verifies = true;
       if (/x-beautycrm-|SILK_WEBHOOK_SECRET|webhooks?\/silk/i.test(line)) webhook ??= { file, line: index + 1 };
-      if (ALLOW.test(line)) return;
-      for (const { rule, pattern, message, testsAllowed } of LINE_RULES) {
+      const excused = ALLOW.test(line);
+      for (const { rule, pattern, message, testsAllowed, noException } of LINE_RULES) {
+        if (excused && !noException) continue;
         if (pattern.test(line) && !(testsAllowed && inTests)) add(rule, file, index + 1, message);
       }
     });

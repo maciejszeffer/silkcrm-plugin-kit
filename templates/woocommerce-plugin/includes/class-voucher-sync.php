@@ -47,7 +47,8 @@ final class SilkCRM_Voucher_Sync
 
     public static function issue(WC_Order $order, Client $silk): void
     {
-        if (!$order->is_paid()) {
+        // Sam status nie dowodzi wpłaty. Datę zapłaty WooCommerce ustawia po płatności albo po zakończeniu zamówienia.
+        if (!$order->is_paid() || !$order->get_date_paid()) {
             return;
         }
         if ($order->get_currency() !== 'PLN') {
@@ -106,7 +107,7 @@ final class SilkCRM_Voucher_Sync
             try {
                 $result = $silk->voidVoucher(
                     $voucher['id'],
-                    ['external_order_id' => $number, 'shop' => 'woocommerce', 'reason' => 'Zwrot zamówienia w sklepie'],
+                    ['external_order_id' => $number, 'shop' => 'woocommerce', 'reason' => 'Zwrot lub anulowanie zamówienia w sklepie'],
                     Signing::idempotencyKeyFrom('wc', $order->get_id(), $voucher['id'], 'void'),
                 );
                 $order->add_order_note($result->dryRun ? 'SilkCRM: próba unieważnienia udana, voucher bez zmian.' : 'SilkCRM: voucher unieważniony.');
