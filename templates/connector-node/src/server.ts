@@ -42,7 +42,8 @@ export function createWebhookServer(options: { secret: string; queue: EventQueue
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const secret = process.env.SILK_WEBHOOK_SECRET;
   if (!secret) throw new Error("Ustaw SILK_WEBHOOK_SECRET w .env.");
-  const silk = SilkClient.fromEnv();
+  let client: SilkClient | undefined;
+  const silk = () => (client ??= SilkClient.fromEnv());
   const queue = new EventQueue(process.env.QUEUE_FILE ?? "queue.sqlite");
   let running = false;
   const work = async () => {
@@ -58,5 +59,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   setInterval(start, 15_000);
   const port = Number(process.env.PORT ?? 3000);
   createWebhookServer({ secret, queue, onQueued: start }).listen(port, () =>
-    console.log(`Connector słucha na porcie ${port}. Zapisy: ${silk.live ? "PRAWDZIWE" : "próba"}.`));
+    console.log(`Connector słucha na porcie ${port}. Zapisy do Silka: ${process.env.SILK_LIVE === "1" ? "PRAWDZIWE" : "próba"}.`));
 }

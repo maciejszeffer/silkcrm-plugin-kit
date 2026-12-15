@@ -5,6 +5,7 @@ na https://app.silkcrm.net, a klucz symulatora wyłącznie na localhost.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import random
@@ -98,7 +99,7 @@ class SilkClient(Operations):
             last = attempt >= self._max_attempts
             try:
                 status, response_headers, text = self._send(definition["method"], full_path, headers, raw)
-            except OSError as error:
+            except (OSError, http.client.HTTPException) as error:
                 if last:
                     raise SilkClientError(
                         "network_error",
@@ -108,6 +109,9 @@ class SilkClient(Operations):
                 attempt += 1
                 continue
             if 200 <= status < 300:
+                # Nagłówek próby nie wchodzi do podpisu, więc pośrednik może go zgubić. Nie udajemy wtedy, że wszystko gra.
+                if definition["write"] and not self.live and response_headers.get("Silk-Dry-Run") != "1":
+                    raise SilkClientError("dry_run_not_honored", "Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.")
                 return _to_result(status, response_headers, text, definition["write"])
             if 300 <= status < 400:
                 raise SilkClientError("redirect_refused",

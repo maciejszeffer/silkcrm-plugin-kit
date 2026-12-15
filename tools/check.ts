@@ -2,7 +2,9 @@
  * Kontrola wtyczki przed uruchomieniem na prawdziwym kluczu: `npm run check -- plugins/moja-wtyczka`.
  * Łapie typowe pomyłki. Nie zastępuje przeglądu kodu ani kontroli po stronie Silka.
  *
- * Wyjątek dla pojedynczej linii (poza sekretami i adresem API Silka): komentarz `silk-check-ok: powód` w tej linii.
+ * Chroni przed pomyłką. Kodu, który celowo obchodzi zabezpieczenia, nie wykryje.
+ *
+ * Wyjątek ma tylko reguła o trasach `/api/v…`: komentarz `silk-check-ok: powód` w tej linii. Każdy wypisujemy.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -15,16 +17,18 @@ export type Finding = { rule: string; file: string; line: number; message: strin
 
 const KIT = fileURLToPath(new URL("..", import.meta.url));
 const CODE = new Set([".ts", ".mts", ".js", ".mjs", ".cjs", ".tsx", ".jsx", ".php", ".py", ".sh", ".rb", ".go", ".vue", ".html"]);
+/** Pliki uruchomieniowe: tam też da się po cichu włączyć prawdziwe zapisy. */
+const CONFIG = /\.(ya?ml|json|toml|ini|conf|service)$|(^|[\\/])(Dockerfile|Procfile|Makefile)[^\\/]*$/;
 const SKIPPED_DIRS = new Set(["node_modules", "vendor", ".git", "__pycache__", "dist"]);
-const ALLOW = /silk-check-ok:\s*\S+/;
+const ALLOW = /silk-check-ok:\s*(\S.*)/;
 
 const SECRET = /silk_live_[A-Za-z0-9_-]{6,}|silk_sig_[a-f0-9]{16,}/;
-const LINE_RULES: Array<{ rule: string; pattern: RegExp; message: string; testsAllowed?: boolean; noException?: boolean }> = [
-  { rule: "wlasne-wywolanie", pattern: /app\.silkcrm\.net|\/api\/rest\/v\d/, noException: true, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Tej reguły nie da się wyłączyć komentarzem." },
+const LINE_RULES: Array<{ rule: string; pattern: RegExp; message: string; testsAllowed?: boolean; inConfig?: boolean; excusable?: boolean }> = [
+  { rule: "wlasne-wywolanie", pattern: /app\.silkcrm\.net|\/api\/rest\/v\d/, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/." },
   // Ścieżka bez domeny. Pełny adres innego systemu z /api/v1 jest w porządku.
-  { rule: "wlasne-wywolanie", pattern: /(?<!https?:\/\/[^\s'"`]*)\/api\/v\d/, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Inne trasy nie są publicznym API i mogą zniknąć bez zapowiedzi." },
-  { rule: "live-w-kodzie", pattern: /\blive['\x22]?\s*(=>|[:=])\s*(true|1)\b|SILK_LIVE['"]?\s*[,=:]\s*['"]?(true|1)\b/i, message: "Tryb prawdziwych zapisów włącza człowiek w konfiguracji (SILK_LIVE=1), nie kod.", testsAllowed: true },
-  { rule: "tls-wylaczony", pattern: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|verify\s*=\s*False|_create_unverified_context|CURLOPT_SSL_VERIFY(PEER|HOST)\s*(,|=>)\s*(false|0)|['"]sslverify['"]\s*=>\s*false/, message: "Nie wyłączaj sprawdzania certyfikatu: klucz API trafiłby do każdego, kto podsłuchuje połączenie." },
+  { rule: "wlasne-wywolanie", pattern: /(?<!https?:\/\/[^\s'"`]*)\/api\/v\d/, excusable: true, message: "Wołaj API wyłącznie przez klienta z katalogu silkcrm/. Inne trasy nie są publicznym API i mogą zniknąć bez zapowiedzi." },
+  { rule: "live-w-kodzie", pattern: /\blive['\x22]?\s*(=>|[:=])\s*(true|1)\b|SILK_LIVE['"]?\s*[,=:]\s*['"]?(true|1)\b/i, message: "Tryb prawdziwych zapisów włącza człowiek w konfiguracji (SILK_LIVE=1), nie kod.", testsAllowed: true, inConfig: true },
+  { rule: "tls-wylaczony", pattern: /rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|verify\s*=\s*False|_create_unverified_context|CURLOPT_SSL_VERIFY(PEER|HOST)\s*(,|=>)\s*(false|0)|['"]sslverify['"]\s*=>\s*false/, inConfig: true, message: "Nie wyłączaj sprawdzania certyfikatu: klucz API trafiłby do każdego, kto podsłuchuje połączenie." },
 ];
 
 function listFiles(root: string, dir = root): string[] {
@@ -41,8 +45,14 @@ function git(root: string, args: string[]): string | null {
 }
 
 export function checkPlugin(directory: string): Finding[] {
+  return inspectPlugin(directory).findings;
+}
+
+/** `notes` nie blokują, ale człowiek ma je zobaczyć: użyte wyjątki i włączone prawdziwe zapisy. */
+export function inspectPlugin(directory: string): { findings: Finding[]; notes: string[] } {
   const root = resolve(directory);
   const findings: Finding[] = [];
+  const notes: string[] = [];
   const add = (rule: string, file: string, line: number, message: string) => findings.push({ rule, file, line, message });
   const files = listFiles(root);
   const isEnv = (file: string) => /(^|[\\/])\.env(\..+)?$/.test(file) && !file.endsWith(".env.example");
@@ -57,20 +67,25 @@ export function checkPlugin(directory: string): Finding[] {
   let webhook: { file: string; line: number } | null = null;
   let verifies = false;
   for (const file of files) {
-    if (isEnv(file)) continue;
+    if (isEnv(file)) {
+      if (/^\s*(export\s+)?SILK_LIVE\s*=\s*['"]?1/m.test(readFileSync(join(root, file), "utf8"))) notes.push(`${file}: SILK_LIVE=1, wtyczka zapisuje w Silku naprawdę. Potwierdź, że włączył to człowiek.`);
+      continue;
+    }
     const vendored = file.split(sep)[0] === "silkcrm";
     const lines = readFileSync(join(root, file), "utf8").split("\n");
     const inTests = /(^|[\\/])tests?[\\/]/.test(file);
     lines.forEach((line, index) => {
       if (SECRET.test(line) && !file.startsWith(`spec${sep}`)) add("sekret-w-kodzie", file, index + 1, "Klucz albo sekret w pliku. Przenieś go do .env i odwołaj ten klucz w Silku.");
-      if (vendored || !CODE.has(extname(file))) return;
+      const code = CODE.has(extname(file));
+      if (vendored || file.startsWith(`spec${sep}`) || (!code && !CONFIG.test(file))) return;
       // Liczy się wywołanie, nie import ani wzmianka w komentarzu.
       if (/(verifyWebhook|verify_webhook|Webhook::verify)\s*\(/.test(line) && !/^\s*(\/\/|#|\*|\/\*)/.test(line)) verifies = true;
-      if (/x-beautycrm-|SILK_WEBHOOK_SECRET|webhooks?\/silk/i.test(line)) webhook ??= { file, line: index + 1 };
-      const excused = ALLOW.test(line);
-      for (const { rule, pattern, message, testsAllowed, noException } of LINE_RULES) {
-        if (excused && !noException) continue;
-        if (pattern.test(line) && !(testsAllowed && inTests)) add(rule, file, index + 1, message);
+      if (code && /x-beautycrm-|SILK_WEBHOOK_SECRET|webhooks?\/silk/i.test(line)) webhook ??= { file, line: index + 1 };
+      const reason = ALLOW.exec(line)?.[1];
+      for (const { rule, pattern, message, testsAllowed, inConfig, excusable } of LINE_RULES) {
+        if (!pattern.test(line) || (testsAllowed && inTests) || (!code && !inConfig)) continue;
+        if (excusable && reason) notes.push(`${file}:${index + 1}: wyjątek od [${rule}], powód: ${reason}`);
+        else add(rule, file, index + 1, message);
       }
     });
   }
@@ -78,7 +93,7 @@ export function checkPlugin(directory: string): Finding[] {
   if (unverified && !verifies) add("webhook-bez-podpisu", unverified.file, unverified.line, "Każdy może wysłać żądanie na ten adres. Najpierw verifyWebhook z surową treścią, potem obsługa.");
 
   checkClientUnchanged(root, add);
-  return findings;
+  return { findings, notes };
 }
 
 /** Zabezpieczenia siedzą w kliencie, więc jego lokalna zmiana po cichu je wyłącza. */
@@ -104,7 +119,8 @@ if (isMain(import.meta.url)) {
     console.error("Podaj katalog wtyczki: npm run check -- plugins/moja-wtyczka");
     process.exit(2);
   }
-  const findings = checkPlugin(target);
+  const { findings, notes } = inspectPlugin(target);
+  for (const note of notes) console.log(`Uwaga: ${note}`);
   for (const { rule, file, line, message } of findings) console.error(`${file}:${line}  [${rule}]  ${message}`);
   console.log(findings.length ? `\nDo poprawy: ${findings.length}.` : "Kontrola przeszła. Dalej: docs/lista-przed-produkcja.md.");
   process.exit(findings.length ? 1 : 0);

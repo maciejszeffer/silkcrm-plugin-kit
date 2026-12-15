@@ -54,6 +54,9 @@ foreach ($cases['webhooks']['cases'] as $item) {
     $got = codeOf(static fn () => Webhook::verify($cases['webhooks']['secret'], $item['body'], $item['headers'], 300, (float) $item['now']));
     check($got === $item['error'], $item['name'], $got);
 }
+$bezPotwierdzenia = new Client('silk_live_x', 's', transport: static fn (): array => ['status' => 201, 'headers' => [], 'body' => '{"id":"v1"}']);
+$got = codeOf(static fn () => $bezPotwierdzenia->voidVoucher('v1', ['external_order_id' => '1'], 'k1'));
+check($got === 'dry_run_not_honored', 'próba bez potwierdzenia', $got);
 check(!str_contains(print_r(new Client('silk_live_tajny', 'silk_sig_tajny'), true), 'tajny'), 'print_r');
 
 $saved = [];

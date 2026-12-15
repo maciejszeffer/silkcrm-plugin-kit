@@ -43,11 +43,11 @@ Symulator nie zna reguł prawdziwego salonu (grafiki, kolizje, limity planu). Ni
 
 ## 5. Kontrola
 
-`npm run check -- plugins/<nazwa>` i testy wtyczki. Popraw przyczynę. Wyjątek `silk-check-ok` tylko z prawdziwym powodem, po uprzedzeniu użytkownika.
+`npm run check -- plugins/<nazwa>` i testy wtyczki. Popraw przyczynę. Wyjątek `silk-check-ok` ma tylko reguła o trasach `/api/v…` i służy Twoim własnym trasom, nie trasom Silka. Kontrola wypisuje każdy wyjątek: pokaż je użytkownikowi.
 
 ## 6. Prawdziwy klucz, nadal próba
 
-Poprowadź użytkownika przez `docs/klucze-i-zakresy.md`. Klucz wpisuje sam do `.env`. Uruchom wtyczkę bez `SILK_LIVE` i pokaż, co by powstało.
+Poprowadź użytkownika przez `docs/klucze-i-zakresy.md`. Klucz wpisuje sam do `.env`. Uruchom wtyczkę bez `SILK_LIVE` i pokaż, co by powstało: liczby, kwoty i kody, bez danych klientek. Kod `dry_run_not_honored` zatrzymuje pracę: próba mogła zapisać naprawdę.
 
 ## 7. Oddanie
 

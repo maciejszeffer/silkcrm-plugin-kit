@@ -58,6 +58,10 @@ final class SilkCRM_Voucher_Sync
         $number = (string) $order->get_order_number();
         foreach (self::voucher_items($order) as $item_id => $item) {
             $quantity = (int) $item->get_quantity();
+            if ((float) $item->get_total() <= 0) {
+                $order->add_order_note('SilkCRM: voucher niewydany, bo pozycja kosztowała 0 zł (np. kupon 100%). Jeśli to prezent, wydaj go w salonie.');
+                continue;
+            }
             $issued = (array) ($item->get_meta(self::ISSUED_META) ?: []);
             for ($unit = 0; $unit < $quantity; $unit++) {
                 if (isset($issued[$unit])) {
@@ -130,7 +134,8 @@ final class SilkCRM_Voucher_Sync
     {
         return array_filter($order->get_items(), static function ($item): bool {
             $product = $item->get_product();
-            return $product && $product->get_meta(self::PRODUCT_FLAG) === 'yes';
+            // Wydane zostaje wydane, nawet gdy produkt zniknął albo stracił oznaczenie: inaczej zwrot nie unieważni vouchera.
+            return $item->get_meta(self::ISSUED_META) || ($product && $product->get_meta(self::PRODUCT_FLAG) === 'yes');
         });
     }
 

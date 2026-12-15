@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { startSimulator } from "../../simulator/server.ts";
+import { loadSpec, SPEC_URL } from "../../tools/spec.ts";
 import { ROOT } from "../run.ts";
 
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
@@ -22,6 +24,53 @@ test("odnośniki i ścieżki w dokumentach istnieją", () => {
     for (const [, target = ""] of text.matchAll(/\]\((?!https?:|#|mailto:)([^)#]+)/g)) assert.ok(existsSync(join(ROOT, dirname(doc), target)), `${doc} -> ${target}`);
     for (const [, target = ""] of text.matchAll(/`((?:docs|spec|clients|tools|simulator)\/[\w./-]*)`/g)) assert.ok(existsSync(join(ROOT, target)), `${doc} -> ${target}`);
   }
+});
+
+test("wroga specyfikacja nie staje się kodem klientów", () => {
+  const source = readFileSync(SPEC_URL, "utf8");
+  const tampered = (change: (spec: any) => void) => {
+    const spec = JSON.parse(source);
+    change(spec);
+    return () => loadSpec(JSON.stringify(spec));
+  };
+  assert.doesNotThrow(tampered(() => {}));
+  const attacks: Array<(spec: any) => void> = [
+    (spec) => { spec.paths["/a', 'x' => system('id'), '"] = spec.paths["/locations"]; },
+    (spec) => { spec.paths["/locations"].get.operationId = "a(){}; evil"; },
+    (spec) => { spec.paths["/locations"].get["x-required-scope"] = 'read:*"""'; },
+    (spec) => { spec.paths["/locations"].get.parameters.push({ name: 'x"],evil', in: "query", schema: {} }); },
+    (spec) => { spec.components.schemas.Location.properties["a: 1 }; evil(); type B = {"] = {}; },
+    (spec) => { spec.components.schemas["X = 1; evil(); type Y"] = {}; },
+    (spec) => { spec.components.schemas.Location.properties.name.type = "evil"; },
+  ];
+  for (const attack of attacks) assert.throws(tampered(attack), /niedozwolona wartość/);
+
+  // Opis jest wolnym tekstem, więc przechodzi, ale nie może zamknąć komentarza ani docstringu.
+  const copy = kitCopy();
+  cpSync(join(ROOT, "clients"), join(copy, "clients"), { recursive: true });
+  const spec = JSON.parse(source);
+  spec.paths["/locations"].get.summary = 'Lista"""; import os #*/ evil(); /*\\';
+  writeFileSync(join(copy, "spec", "openapi.json"), JSON.stringify(spec));
+  const generated = spawnSync(process.execPath, ["tools/generate.ts"], { cwd: copy, encoding: "utf8" });
+  assert.equal(generated.status, 0, generated.stderr);
+  const line = (file: string) => readFileSync(join(copy, file), "utf8").split("\n").find((item) => item.includes("import os")) ?? "";
+  assert.equal(line("clients/python/silkcrm/operations.py").split('"""').length, 3);
+  assert.equal(line("clients/typescript/operations.ts").split("*/").length, 2);
+  assert.equal(line("clients/php/Operations.php").split("*/").length, 2);
+});
+
+test("zerwane połączenie i zła ścieżka nie zatrzymują symulatora", async (t) => {
+  const simulator = await startSimulator();
+  t.after(() => simulator.close());
+  const { port } = new URL(simulator.url);
+  await new Promise<void>((resolve) => {
+    const socket = connect(Number(port), "127.0.0.1", () => {
+      socket.write(`POST /__sim/next-error HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Length: 1000\r\n\r\nabc`, () => setTimeout(() => socket.resetAndDestroy(), 50));
+    });
+    socket.once("close", () => setTimeout(resolve, 50));
+  });
+  assert.equal((await fetch(`${simulator.url}/api/rest/v1/orders/%E0%A4%A`)).status, 404);
+  assert.equal((await fetch(`${simulator.url}/__sim/requests`)).status, 200);
 });
 
 test("strona w przeglądarce nie steruje symulatorem", async (t) => {

@@ -1,5 +1,5 @@
 {
-  "description": "Zdarzenia webhooków ze strony https://silkcrm.net/api (rozdział Webhooki). Pole data może z czasem dostać nowe pola: ignoruj nieznane.",
+  "description": "Zdarzenia webhooków SilkCRM, opis: https://silkcrm.net/api (rozdział Webhooki). Pole data może z czasem dostać nowe pola: ignoruj nieznane. Każde pole poza identyfikatorem głównym może nie przyjść albo być null.",
   "headers": {
     "delivery": "X-BeautyCRM-Delivery",
     "event": "X-BeautyCRM-Event",
@@ -7,14 +7,155 @@
     "timestamp": "X-BeautyCRM-Timestamp"
   },
   "events": [
-    { "type": "appointment.created", "description": "Nowa wizyta została utworzona.", "fields": ["appointment_id", "location_id", "source"] },
-    { "type": "appointment.updated", "description": "Wizyta została zmieniona.", "fields": ["appointment_id", "start", "end", "specialist_id", "estimated_price"] },
-    { "type": "appointment.cancelled", "description": "Wizyta została anulowana.", "fields": ["appointment_id", "previous_status", "cancellation_reason", "note", "cancellation_penalty_amount"] },
-    { "type": "appointment.completed", "description": "Wizyta została ukończona.", "fields": ["appointment_id", "previous_status", "note"] },
-    { "type": "client.created", "description": "Nowa klientka została dodana.", "fields": ["client_id"] },
-    { "type": "client.updated", "description": "Karta klientki została zmieniona.", "fields": ["client_id", "changes", "lifecycle_stage", "lead_status"] },
-    { "type": "payment.completed", "description": "Płatność za wizytę została rozliczona.", "fields": ["appointment_id", "receipt_id", "subtotal", "total", "payment_id", "amount", "method"] },
-    { "type": "review.received", "description": "Przyszła opinia po wizycie.", "fields": ["review_id", "rating", "appointment_id", "client_id", "source"] },
-    { "type": "lead.created", "description": "Powstał nowy lead sprzedażowy.", "fields": ["lead_id", "source", "assigned_to", "location_id"] }
-  ]
+    {
+      "type": "appointment.created",
+      "description": "Nowa wizyta została utworzona.",
+      "fields": [
+        "appointment_id",
+        "location_id",
+        "source"
+      ],
+      "sample": {
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "location_id": "8f1c0000-0000-4000-8000-000000000002",
+        "source": "staff"
+      }
+    },
+    {
+      "type": "appointment.updated",
+      "description": "Wizyta została zmieniona.",
+      "fields": [
+        "appointment_id",
+        "start",
+        "end",
+        "specialist_id",
+        "estimated_price"
+      ],
+      "sample": {
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "start": "2026-11-06T09:00:00.000Z",
+        "end": "2026-11-06T10:00:00.000Z",
+        "specialist_id": "8f1c0000-0000-4000-8000-000000000003",
+        "estimated_price": "199.00"
+      }
+    },
+    {
+      "type": "appointment.cancelled",
+      "description": "Wizyta została anulowana.",
+      "fields": [
+        "appointment_id",
+        "previous_status",
+        "cancellation_reason",
+        "note",
+        "cancellation_penalty_amount"
+      ],
+      "sample": {
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "previous_status": "confirmed",
+        "cancellation_reason": "client_request",
+        "note": null,
+        "cancellation_penalty_amount": null
+      }
+    },
+    {
+      "type": "appointment.completed",
+      "description": "Wizyta została ukończona.",
+      "fields": [
+        "appointment_id",
+        "previous_status",
+        "note"
+      ],
+      "sample": {
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "previous_status": "in_progress",
+        "note": null
+      }
+    },
+    {
+      "type": "client.created",
+      "description": "Nowa klientka została dodana.",
+      "fields": [
+        "client_id"
+      ],
+      "sample": {
+        "client_id": "8f1c0000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "type": "client.updated",
+      "description": "Karta klientki została zmieniona.",
+      "fields": [
+        "client_id",
+        "changes",
+        "lifecycle_stage",
+        "lead_status"
+      ],
+      "note": "changes zawiera starą i nową wartość pola, czyli dane osobowe.",
+      "sample": {
+        "client_id": "8f1c0000-0000-4000-8000-000000000004",
+        "changes": [
+          {
+            "field": "phone",
+            "old_value": "500 100 200",
+            "new_value": "500 100 201"
+          }
+        ]
+      }
+    },
+    {
+      "type": "payment.completed",
+      "description": "Płatność za wizytę została rozliczona.",
+      "fields": [
+        "appointment_id",
+        "receipt_id",
+        "subtotal",
+        "total",
+        "payment_id",
+        "amount",
+        "method"
+      ],
+      "note": "Przychodzi osobno przy wystawieniu paragonu (receipt_id, subtotal, total) i przy każdej wpłacie (payment_id, amount, method). Wpłaty licz z amount. Nie dodawaj do nich total: ta sama wizyta policzy się dwa razy.",
+      "sample": {
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "payment_id": "8f1c0000-0000-4000-8000-000000000005",
+        "amount": "199.00",
+        "method": "card"
+      }
+    },
+    {
+      "type": "review.received",
+      "description": "Przyszła opinia po wizycie.",
+      "fields": [
+        "review_id",
+        "rating",
+        "appointment_id",
+        "client_id",
+        "source"
+      ],
+      "sample": {
+        "review_id": "8f1c0000-0000-4000-8000-000000000006",
+        "rating": 5,
+        "appointment_id": "8f1c0000-0000-4000-8000-000000000001",
+        "client_id": "8f1c0000-0000-4000-8000-000000000004",
+        "source": "portal"
+      }
+    },
+    {
+      "type": "lead.created",
+      "description": "Powstał nowy lead sprzedażowy.",
+      "fields": [
+        "lead_id",
+        "source",
+        "assigned_to",
+        "location_id"
+      ],
+      "sample": {
+        "lead_id": "8f1c0000-0000-4000-8000-000000000007",
+        "source": "website",
+        "assigned_to": null,
+        "location_id": "8f1c0000-0000-4000-8000-000000000002"
+      }
+    }
+  ],
+  "money": "Kwoty w webhookach to napisy w złotych, np. \"199.00\". W REST API kwoty są liczbami całkowitymi w groszach (pola *_cents)."
 }

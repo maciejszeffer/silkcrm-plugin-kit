@@ -101,6 +101,13 @@ test("po błędzie sieci klient ponawia z nowym podpisem i tym samym kluczem ide
   assert.deepEqual([...new Set(seen.map((headers) => headers.get("idempotency-key")))], ["k1"]);
 });
 
+test("odpowiedź bez potwierdzenia próby zatrzymuje pracę", async () => {
+  const answer = (headers: Record<string, string>) => new SilkClient({ apiKey: "silk_live_x", signingSecret: "s", fetch: (async () => new Response('{"id":"v1"}', { status: 201, headers })) as typeof fetch });
+  const write = (client: SilkClient) => client.voidVoucher("v1", { external_order_id: "1" }, { idempotencyKey: "k1" });
+  await assert.rejects(write(answer({})), { code: "dry_run_not_honored" });
+  assert.equal((await write(answer({ "silk-dry-run": "1" }))).dryRun, true);
+});
+
 test("klient odmawia pracy w przeglądarce", () => {
   Object.defineProperty(globalThis, "document", { value: {}, configurable: true });
   try {

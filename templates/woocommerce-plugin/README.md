@@ -19,6 +19,7 @@ Po opłaceniu zamówienia wydaje w Silku voucher za każdą sztukę oznaczonego 
 ## Co warto wiedzieć
 
 - Voucher powstaje po potwierdzeniu płatności online. Przy przelewie i płatności za pobraniem dopiero wtedy, gdy oznaczysz zamówienie jako „Zrealizowane”.
+- Przy rabacie voucher ma pełną wartość, a Silk dostaje kwotę zapłaconą. Pozycja za 0 zł nie wydaje vouchera.
 - Waluta sklepu musi być PLN.
 - Za voucher sklep **nie wystawia paragonu**: fiskalizuje salon przy realizacji. Ustaw to w swojej wtyczce do paragonów.
 - Zwrot częściowy i voucher już użyty wymagają decyzji człowieka. Wtyczka zostawia notatkę w zamówieniu.

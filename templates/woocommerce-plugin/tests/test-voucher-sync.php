@@ -29,7 +29,7 @@ function wp_remote_retrieve_body(array $response): string { return $response['bo
 final class WC_Order_Item_Product
 {
     private array $meta = [];
-    public function __construct(private bool $voucher, private int $quantity, private float $subtotal, private float $total) {}
+    public function __construct(public bool $voucher, private int $quantity, private float $subtotal, private float $total) {}
     public function get_quantity(): int { return $this->quantity; }
     public function get_subtotal(): string { return (string) $this->subtotal; }
     public function get_subtotal_tax(): string { return '0'; }
@@ -95,6 +95,8 @@ SilkCRM_Voucher_Sync::run_issue(501);
 $issued = $vouchers(501);
 same([8334, 8333], array_column($issued, 'paid_cents'), 'zapłata podzielona co do grosza');
 same([10000, 10000], array_column($issued, 'amount_cents'), 'wartość bez rabatu');
+// Po sprzedaży ktoś odznacza produkt. Zwrot i tak musi unieważnić vouchery.
+$orders[501]->get_items()[11]->voucher = false;
 SilkCRM_Voucher_Sync::run_void(501);
 same(['void', 'void'], array_column($vouchers(501), 'status'), 'pełny zwrot unieważnia');
 
@@ -106,6 +108,10 @@ same([], $vouchers(502), 'obca waluta');
 $orders[505] = new WC_Order(505, [51 => new WC_Order_Item_Product(true, 1, 100.0, 100.0)], paid: false);
 SilkCRM_Voucher_Sync::run_issue(505);
 same([], $vouchers(505), 'bez wpłaty nie ma vouchera');
+
+$orders[506] = new WC_Order(506, [61 => new WC_Order_Item_Product(true, 1, 100.0, 0.0)]);
+SilkCRM_Voucher_Sync::run_issue(506);
+same([], $vouchers(506), 'kupon 100% nie wydaje vouchera');
 
 $orders[503] = new WC_Order(503, [31 => new WC_Order_Item_Product(true, 1, 9000.0, 9000.0)]);
 SilkCRM_Voucher_Sync::run_issue(503);

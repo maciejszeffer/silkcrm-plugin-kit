@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { handleEvent, zlotyToCents } from "../src/handle-event.ts";
 import { EventQueue } from "../src/queue.ts";
 import { createWebhookServer } from "../src/server.ts";
 
@@ -60,4 +61,18 @@ test("nieudana obsługa wraca, a po pięciu próbach zostaje do wyjaśnienia", a
 test("za duża treść = 413", async (t) => {
   const { send } = await setup(t);
   assert.equal(await send(randomUUID(), SECRET, "x".repeat(300_000)), 413);
+});
+
+test("kwoty z webhooka zamieniają się na grosze bez zaokrągleń", () => {
+  assert.deepEqual(["199.00", "0.07", "1234567.89", "5", "5.5"].map(zlotyToCents), [19900, 7, 123456789, 500, 550]);
+  for (const bad of [199, "199,00", "-1.00", "1.999", "", null]) assert.throws(() => zlotyToCents(bad));
+});
+
+test("próbna dostawa i paragon nie są wpłatą, a klucz API nie jest potrzebny", async () => {
+  const noClient = () => { throw new Error("klient niepotrzebny"); };
+  const event = (data: Record<string, unknown>) => ({ id: "e", type: "payment.completed", data }) as never;
+  await handleEvent(event({ test: true, amount: "zły format", payment_id: "p" }), "d1", noClient);
+  await handleEvent(event({ receipt_id: "r", total: "199.00" }), "d2", noClient);
+  await handleEvent(event({ payment_id: "p", amount: "199.00" }), "d3", noClient);
+  await assert.rejects(handleEvent(event({ payment_id: "p", amount: "źle" }), "d4", noClient));
 });

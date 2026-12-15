@@ -9,7 +9,8 @@ const HEADER = "WYGENEROWANE przez tools/generate.ts ze spec/openapi.json. Nie e
 const spec = loadSpec();
 const operations = listOperations(spec);
 
-const oneLine = (text: string) => text.replace(/\s+/g, " ").replaceAll("*/", "* /").trim();
+/** Opis trafia do komentarza albo docstringu: bez znaków, które mogłyby go zamknąć. */
+const oneLine = (text: string) => text.replace(/[\s\p{Cc}]+/gu, " ").replaceAll("\\", "/").replaceAll('"', "'").replaceAll("*/", "* /").trim();
 const camel = (name: string) => name.replace(/_([a-z])/g, (_all, letter: string) => letter.toUpperCase());
 const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 

@@ -15,7 +15,7 @@ test("connector-node: testy", async () => {
   const root = fresh("connector-node");
   const { code, output } = await run(process.execPath, ["--test", "tests/connector.test.ts"], { NODE_TEST_CONTEXT: undefined }, root);
   assert.equal(code, 0, output);
-  assert.match(output, /pass 4/);
+  assert.match(output, /pass 6/);
 });
 
 test("connector-node: typy", unless(existsSync(join(ROOT, "node_modules/typescript")), "najpierw npm ci"), async () => {

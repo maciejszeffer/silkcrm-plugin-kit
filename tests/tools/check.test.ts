@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkPlugin } from "../../tools/check.ts";
+import { checkPlugin, inspectPlugin } from "../../tools/check.ts";
 import { createPlugin, refreshClient, TEMPLATES } from "../../tools/new-plugin.ts";
 
 const fresh = (template = "connector-node") => createPlugin({ name: "proba", template, out: mkdtempSync(join(tmpdir(), "silk-check-")) });
@@ -33,6 +33,10 @@ const violations: Array<{ rule: string; name: string; file: string; content: str
   { rule: "tls-wylaczony", name: "TLS w Node", file: "src/a.ts", content: "new Agent({ rejectUnauthorized: false });" },
   { rule: "tls-wylaczony", name: "TLS w PHP", file: "a.php", content: "curl_setopt($c, CURLOPT_SSL_VERIFYPEER, false);" },
   { rule: "tls-wylaczony", name: "TLS w Pythonie", file: "a.py", content: "requests.get(u, verify=False)" },
+  { rule: "tls-wylaczony", name: "komentarz nie wyłącza kontroli TLS", file: "src/a.ts", content: 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"; // silk-check-ok: test' },
+  { rule: "tls-wylaczony", name: "TLS w pliku wdrożenia", file: "Dockerfile", content: "ENV NODE_TLS_REJECT_UNAUTHORIZED=0" },
+  { rule: "live-w-kodzie", name: "SILK_LIVE w docker-compose", file: "docker-compose.yml", content: '      SILK_LIVE: "1"' },
+  { rule: "live-w-kodzie", name: "SILK_LIVE w skrypcie startowym", file: "start.sh", content: "SILK_LIVE=1 npm start" },
   { rule: "env-bez-gitignore", name: "brak .env w .gitignore", file: ".gitignore", content: "node_modules/" },
   { rule: "zmieniony-klient", name: "zmieniony klient", file: "silkcrm/client.ts", content: "export {};" },
   { rule: "zmieniony-klient", name: "dopisany plik w kliencie", file: "silkcrm/extra.ts", content: "export {};" },
@@ -80,6 +84,19 @@ test("wyjątek z powodem działa, testy mogą włączać live", () => {
   mkdirSync(join(root, "tests"), { recursive: true });
   writeFileSync(join(root, "tests", "b.test.ts"), "new SilkClient({ live: true });\n");
   assert.deepEqual(rules(root), []);
+  assert.deepEqual(inspectPlugin(root).notes, [`${join("src", "a.ts")}:1: wyjątek od [wlasne-wywolanie], powód: trasa naszego sklepu`]);
+});
+
+test("SILK_LIVE=1 w .env nie blokuje, ale jest widoczne", () => {
+  const root = fresh();
+  writeFileSync(join(root, ".env"), "SILK_LIVE=1\n");
+  assert.deepEqual(rules(root), []);
+  assert.match(inspectPlugin(root).notes.join(), /SILK_LIVE=1/);
+});
+
+test("wtyczka niesie zasady dla agentów", () => {
+  const root = fresh();
+  for (const file of ["AGENTS.md", ".claude/settings.json", ".claude/skills/silkcrm-plugin/SKILL.md", ".agents/skills/silkcrm-plugin/SKILL.md", "docs/webhooki.md"]) assert.ok(existsSync(join(root, file)), file);
 });
 
 test("--refresh przywraca klienta, a nazwa nie wychodzi poza katalog", () => {

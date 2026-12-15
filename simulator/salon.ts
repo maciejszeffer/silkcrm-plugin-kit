@@ -58,8 +58,13 @@ export class Salon {
     try {
       const result = this.#execute(operation, path, query, body);
       if (!operation.write) return result;
-      if (dryRun) restore();
-      return { ...result, dry_run: dryRun };
+      if (!dryRun) return { ...result, dry_run: false };
+      const known = new Set(before.clients.values());
+      const added = new Set([...this.#clients.values()].filter((id) => !known.has(id)));
+      restore();
+      // Karta klientki założona w tej próbie też nie istnieje.
+      const cards = ["client_id", "purchaser_client_id"].filter((name) => added.has(String(result[name]))).map((name) => [name, null]);
+      return { ...result, ...Object.fromEntries(cards), dry_run: true };
     } catch (error) {
       restore();
       throw error;

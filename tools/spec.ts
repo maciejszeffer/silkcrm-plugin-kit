@@ -59,7 +59,46 @@ export type Operation = {
 export const SPEC_URL = new URL("../spec/openapi.json", import.meta.url);
 
 export function loadSpec(source: string = readFileSync(SPEC_URL, "utf8")): OpenApi {
-  return JSON.parse(source) as OpenApi;
+  const spec = JSON.parse(source) as OpenApi;
+  assertSafeNames(spec);
+  return spec;
+}
+
+/**
+ * Nazwy ze specyfikacji trafiają do generowanego kodu klientów, a plik przychodzi z sieci.
+ * Wszystko poza prostym identyfikatorem zatrzymuje generator, zamiast stać się kodem.
+ */
+function assertSafeNames(spec: OpenApi): void {
+  const need = (pattern: RegExp, value: unknown, what: string) => {
+    if (typeof value !== "string" || !pattern.test(value)) throw new Error(`Specyfikacja: niedozwolona wartość (${what}): ${JSON.stringify(value)?.slice(0, 80)}`);
+  };
+  const walk = (schema: Schema | undefined): void => {
+    if (!schema) return;
+    if (schema.$ref) need(/^#\/components\/schemas\/[A-Z][A-Za-z0-9]*$/, schema.$ref, "$ref");
+    for (const type of [schema.type ?? []].flat()) need(/^(string|number|integer|boolean|object|array|null)$/, type, "typ");
+    for (const [name, property] of Object.entries(schema.properties ?? {})) {
+      need(/^[a-z_][a-z0-9_]*$/, name, "pole");
+      walk(property);
+    }
+    for (const item of [schema.items, ...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]) walk(item);
+  };
+  for (const [name, schema] of Object.entries(spec.components.schemas)) {
+    need(/^[A-Z][A-Za-z0-9]*$/, name, "schemat");
+    walk(schema);
+  }
+  for (const [path, methods] of Object.entries(spec.paths)) {
+    need(/^(\/([a-z0-9-]+|\{[a-z_]+\}))+$/, path, "ścieżka");
+    for (const [method, operation] of Object.entries(methods)) {
+      need(/^(get|post|put|patch|delete)$/, method, "metoda");
+      need(/^[a-z][A-Za-z0-9]*$/, operation.operationId, "operationId");
+      need(/^[a-z]+:[a-z*]+$/, operation["x-required-scope"], "zakres");
+      for (const parameter of operation.parameters ?? []) {
+        if (parameter.$ref) need(/^#\/components\/parameters\/[A-Z][A-Za-z0-9]*$/, parameter.$ref, "$ref parametru");
+        else if (parameter.in !== "header") need(/^[a-z_][a-z0-9_]*$/, parameter.name, "parametr");
+        walk(parameter.schema);
+      }
+    }
+  }
 }
 
 function refName(schema: Schema | undefined, where: string): string {
@@ -76,7 +115,6 @@ export function listOperations(spec: OpenApi): Operation[] {
         item.$ref ? spec.components.parameters[item.$ref.split("/").at(-1) ?? ""] : item,
       ).filter((item): item is Parameter => item !== undefined);
       const success = Object.entries(raw.responses).find(([status]) => status.startsWith("2"))?.[1];
-      if (!/^[a-z][A-Za-z0-9]*$/.test(raw.operationId)) throw new Error(`Zły operationId: ${raw.operationId}`);
       operations.push({
         id: raw.operationId,
         method: method.toUpperCase(),

@@ -24,6 +24,8 @@ const event = verifyWebhook({ secret, rawBody, headers });
 
 - Trzy próby: od razu, po około minucie i po około 5 minutach. Każda ma ten sam identyfikator dostawy i nowy czas.
 - Po trzeciej nieudanej próbie Silk **wyłącza webhook** i zawiadamia salon. Nieudane dostawy nie wracają, więc obserwuj swój serwer.
+- **Kwoty to napisy w złotych** (`"199.00"`), inaczej niż w REST API, gdzie są liczbami w groszach.
+- **`payment.completed` przychodzi w dwóch sytuacjach:** przy wystawieniu paragonu (`receipt_id`, `subtotal`, `total`) i przy każdej wpłacie (`payment_id`, `amount`, `method`). Wpłaty licz z `amount`, po jednym razie na `payment_id`. Nie dodawaj do nich `total`.
 - Kolejność nie jest gwarantowana. „Zmieniono” może przyjść przed „utworzono”.
 - Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty.
 - **`data` bywa danymi osobowymi.** `client.updated` w polu `changes` niesie starą i nową wartość, np. telefon, a `note` i `cancellation_reason` to tekst wpisany przez człowieka. Nie zapisuj `data` w logach i kasuj treść po obsłużeniu.

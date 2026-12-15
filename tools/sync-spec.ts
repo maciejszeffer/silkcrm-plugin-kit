@@ -29,5 +29,6 @@ if (next === current) {
   if (result.status !== 0) process.exit(1);
   const added = operations.filter((item) => !before.has(item.id)).map((item) => item.id);
   const removed = [...before].filter((id) => !operations.some((item) => item.id === id));
+  console.log("Przejrzyj zmiany przed commitem: git diff spec clients");
   console.log(`Wersja ${spec.info.version}. Nowe operacje: ${added.join(", ") || "brak"}. Usunięte: ${removed.join(", ") || "brak"}.`);
 }

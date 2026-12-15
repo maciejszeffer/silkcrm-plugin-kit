@@ -32,9 +32,10 @@ export function createPlugin(input: { name: string; template: string; out: strin
   if (existsSync(target)) throw new Error(`Katalog już istnieje: ${target}`);
   cpSync(join(KIT, "templates", input.template), target, { recursive: true, filter: skipCache });
   copyClient(input.template, target);
-  cpSync(join(KIT, "AGENTS.md"), join(target, "AGENTS.md"));
-  cpSync(join(KIT, "CLAUDE.md"), join(target, "CLAUDE.md"));
-  cpSync(join(KIT, "spec"), join(target, "spec"), { recursive: true });
+  // Wtyczka dostaje własne repozytorium, więc zasady dla agentów idą razem z nią.
+  for (const item of ["AGENTS.md", "CLAUDE.md", ".claude", ".agents", "docs", "spec"]) {
+    cpSync(join(KIT, item), join(target, item), { recursive: true, filter: (source) => !source.endsWith("settings.local.json") });
+  }
   writeFileSync(join(target, ".silkcrm-kit.json"), `${JSON.stringify({ template: input.template }, null, 2)}\n`);
   // npm pomija `.gitignore` w paczkach, więc szablon trzyma go pod inną nazwą.
   writeFileSync(join(target, ".gitignore"), readFileSync(join(KIT, "templates", "gitignore"), "utf8"));

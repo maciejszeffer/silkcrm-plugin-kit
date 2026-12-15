@@ -38,7 +38,7 @@ const spec = loadSpec();
 const operations = listOperations(spec);
 const errorCatalog = new Map((spec.components.schemas.Error?.["x-error-codes"] ?? []).map((item) => [item.code, item]));
 const webhookCatalog = JSON.parse(readFileSync(new URL("../spec/webhook-events.json", import.meta.url), "utf8")) as {
-  events: Array<{ type: string; fields: string[] }>;
+  events: Array<{ type: string; sample: Json }>;
 };
 
 function matchOperation(method: string, path: string): { operation: Operation; params: Record<string, string> } | null {
@@ -46,14 +46,28 @@ function matchOperation(method: string, path: string): { operation: Operation; p
     if (operation.method !== method) continue;
     const pattern = new RegExp(`^${operation.path.replace(/\{([a-z_]+)\}/g, "(?<$1>[^/]+)")}$`);
     const match = pattern.exec(path);
-    if (match) return { operation, params: Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)])) };
+    if (match) return { operation, params: Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decode(value)])) };
   }
   return null;
 }
 
+function decode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new SimError("not_found");
+  }
+}
+
 async function readBody(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(chunk as Buffer);
+  let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    // Jeden bajt ponad limit wystarcza, żeby dalsza kontrola odmówiła. Reszty nie trzymamy w pamięci.
+    if (size <= BODY_LIMIT + 1) chunks.push(chunk as Buffer);
+    else if (size - (chunk as Buffer).length <= BODY_LIMIT) chunks.push((chunk as Buffer).subarray(0, BODY_LIMIT + 1));
+  }
   return Buffer.concat(chunks);
 }
 
@@ -142,7 +156,7 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     const body = JSON.stringify({
       id: randomUUID(), type: event.type, version: "v1", timestamp, tenant_id: "8f1c0000-0000-4000-8000-0000000000aa",
       actor: { id: "8f1c0000-0000-4000-8000-0000000000bb", type: "user" },
-      data: { ...Object.fromEntries(event.fields.map((field) => [field, field.endsWith("_id") ? randomUUID() : "przykład"])), ...(input.data as Json | undefined) },
+      data: { ...event.sample, ...(input.data as Json | undefined) },
     });
     const signature = createHmac("sha256", SIM_WEBHOOK_SECRET).update(`${timestamp}.${delivery}.${body}`).digest("hex");
     const response = await fetch(target, {
@@ -157,12 +171,12 @@ export async function startSimulator(port = 0): Promise<Simulator> {
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const rawBody = await readBody(request);
     try {
       // Strona otwarta w przeglądarce nie może sterować symulatorem: ani przez podstawioną domenę
       // (Host), ani ślepym POST-em z innej strony (Origin, Sec-Fetch-Site).
       const fromBrowser = request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined;
       if (fromBrowser || !LOOPBACK.test(request.headers.host ?? "")) throw new SimError("not_found");
+      const rawBody = await readBody(request);
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname === `${PREFIX}/openapi.json`) return reply(response, 200, spec as unknown as Json);
       if (url.pathname.startsWith(`${PREFIX}/`)) {
@@ -182,6 +196,7 @@ export async function startSimulator(port = 0): Promise<Simulator> {
       }
       throw new SimError("not_found");
     } catch (error) {
+      if (request.destroyed && !request.complete) return; // klient zerwał połączenie
       const code = error instanceof SimError ? error.code : "internal_error";
       if (!(error instanceof SimError)) console.error(error);
       const entry = errorCatalog.get(code);

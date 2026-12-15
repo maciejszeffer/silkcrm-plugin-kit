@@ -45,7 +45,8 @@
     "replayed": false,
     "data": {
      "id": null,
-     "amount_cents": 20000
+     "amount_cents": 20000,
+     "client_id": null
     }
    },
    "body": {

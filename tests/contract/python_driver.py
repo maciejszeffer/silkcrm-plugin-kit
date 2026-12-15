@@ -50,6 +50,10 @@ hooks = cases["webhooks"]
 for item in hooks["cases"]:
     got = code_of(lambda: verify_webhook(hooks["secret"], item["body"].encode(), item["headers"], now=item["now"]), SilkWebhookError)
     check(got == item["error"], item["name"], got)
+fake = SilkClient("silk_live_x", "s")
+fake._send = lambda *_args: (201, {}, '{"id": "v1"}')
+got = code_of(lambda: fake.void_voucher("v1", {"external_order_id": "1"}, idempotency_key="k1"), SilkClientError)
+check(got == "dry_run_not_honored", "próba bez potwierdzenia", got)
 check("tajny" not in repr(SilkClient("silk_live_tajny", "silk_sig_tajny")), "repr")
 
 saved = {}

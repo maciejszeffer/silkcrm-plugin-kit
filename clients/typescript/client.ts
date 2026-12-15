@@ -105,7 +105,13 @@ export class SilkClient extends SilkOperations {
         await this.#sleep(backoff(attempt));
         continue;
       }
-      if (response.ok) return toResult<T>(response, text, definition.write);
+      if (response.ok) {
+        // Nagłówek próby nie wchodzi do podpisu, więc pośrednik może go zgubić. Nie udajemy wtedy, że wszystko gra.
+        if (definition.write && !this.live && response.headers.get("silk-dry-run") !== "1") {
+          throw new SilkClientError("dry_run_not_honored", "Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.");
+        }
+        return toResult<T>(response, text, definition.write);
+      }
       const error = toApiError(response, text);
       const delay = retryAfterMs(response) ?? backoff(attempt);
       if (last || !RETRYABLE_CODES.has(error.code) || delay > this.#maxRetryDelayMs) throw error;

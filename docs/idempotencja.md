@@ -30,4 +30,6 @@ Ponawia przy limicie (429), chwilowej niedostępności (503), `idempotency_in_pr
 
 Klient wysyła każdy zapis jako próbę, dopóki nie ustawisz `SILK_LIVE=1`. Silk wykonuje wtedy wszystkie kontrole i wycofuje zapis: odpowiedź ma `dry_run: true`, a nowe obiekty `id: null`.
 
+Gdy odpowiedź nie potwierdza próby, klient rzuca `dry_run_not_honored`. Zapis mógł wtedy powstać naprawdę: sprawdź go w Silku, zanim ruszysz dalej.
+
 Wyjątek: jeśli ten sam klucz idempotencji był już użyty w prawdziwym zapisie, próba odda tamtą prawdziwą odpowiedź.

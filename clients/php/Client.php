@@ -120,6 +120,10 @@ final class Client
             $status = $response['status'];
             $responseHeaders = array_change_key_case($response['headers'], CASE_LOWER);
             if ($status >= 200 && $status < 300) {
+                // Nagłówek próby nie wchodzi do podpisu, więc pośrednik może go zgubić. Nie udajemy wtedy, że wszystko gra.
+                if ($definition['write'] && !$this->live && ($responseHeaders['silk-dry-run'] ?? '') !== '1') {
+                    throw new SilkClientException('dry_run_not_honored', 'Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.');
+                }
                 return self::toResult($status, $responseHeaders, $response['body'], $definition['write']);
             }
             if ($status >= 300 && $status < 400) {

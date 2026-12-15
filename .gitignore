@@ -6,4 +6,5 @@ plugins/
 *.sqlite
 *.sqlite-*
 __pycache__/
+.claude/settings.local.json
 .DS_Store
