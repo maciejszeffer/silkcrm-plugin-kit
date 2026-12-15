@@ -1,0 +1,11 @@
+{
+  "description": "Wektor testowy podpisu żądań ze strony https://silkcrm.net/api. Sekret jest przykładowy i nie należy do żadnego salonu.",
+  "signing_secret": "silk_sig_894d6ac752404071b65ea7520ef27f3ad4318aebd0d57c36130988df43da0f16",
+  "timestamp": "1762300000",
+  "nonce": "abcdefghijklmnop",
+  "method": "POST",
+  "path": "/api/rest/v1/orders/%231043?a=2&b=1",
+  "body": "{\"x\":1}",
+  "body_sha256": "5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22",
+  "signature_hex": "f3c4c021bae2a38b9c5887b80ac6cd892177ebf4196f7cfe95515671f320fd1b"
+}

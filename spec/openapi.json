@@ -1,0 +1,4854 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SilkCRM REST API",
+    "version": "1.1.0",
+    "description": "REST API SilkCRM dla sklepów internetowych salonów: odczyt oferty salonu oraz wydawanie voucherów kwotowych i karnetów sprzedanych w sklepie.\n\n## Uwierzytelnianie\n\nKażde zapytanie niesie klucz API salonu w nagłówku `Authorization: Bearer silk_live_…` oraz podpis (rozdział „Podpis żądań”). Inne sposoby logowania (np. OAuth) dostają 403 `api_key_required`. Odczyty wymagają zakresu `read:*`, zapisy sklepu - zakresu `write:commerce` (nie wynika z `write:all`). Plan salonu musi obejmować dostęp przez API (inaczej 403 `feature_not_available_on_plan`). Klucze utworzone przed wersją 1.1 nie mają sekretu podpisu i nie działają w tym API: utwórz nowy klucz.\n\n## Podpis żądań\n\nKażde żądanie (poza `openapi.json`) jest podpisane sekretem podpisu `silk_sig_…`, który widzisz raz, razem z kluczem, w Ustawienia → Zaawansowane → Klucze API. Sekret nigdy nie podróżuje w żądaniu: wysyłasz tylko wynik podpisu. Obok klucza w `Authorization` wysyłasz trzy nagłówki:\n- `Silk-Timestamp` - czas uniksowy w sekundach; różnica względem serwera nie większa niż 300 s.\n- `Silk-Nonce` - 16-64 znaków `A-Z a-z 0-9 _ -`, jednorazowy dla klucza.\n- `Silk-Signature` - `v1=` i heks HMAC-SHA256 podpisywanego tekstu, liczonego sekretem podpisu.\n\nPodpisywany tekst to sześć wierszy rozdzielonych znakiem nowej linii `\\n`, bez znaku nowej linii na końcu: `v1`, wartość `Silk-Timestamp`, wartość `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie tak, jak jest w żądaniu (z kodowaniem, np. `%23`; ścieżka operacji z tego dokumentu, np. `/vouchers`, to nie to samo: podpisujesz `/api/rest/v1/vouchers`, inaczej 401 `signature_invalid`), oraz sha256 w heksie surowej treści żądania (dla pustej treści sha256 pustego napisu).\n\nTreść wysłana skompresowana (`Content-Encoding: gzip`) jest podpisywana po dekompresji. Nagłówek `Silk-Key-Expires-At` (czas wygaśnięcia klucza, ISO 8601) dostają odpowiedzi, które przeszły kontrolę klucza.\n\nPonowienie po utracie połączenia podpisujesz od nowa: nowy `Silk-Timestamp`, nowy `Silk-Nonce` i nowy podpis. W zapisach zostaje ten sam `Idempotency-Key`, więc ponowienie nie robi drugiego skutku. Powtórzony `Silk-Nonce` to 401 `signature_replayed`.\n\nKolejność kontroli, pierwsza porażka kończy: klucz (401 `unauthorized`), rodzaj logowania (403 `api_key_required`), podpis (401 `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`; 503 `signature_unavailable`), adres IP z listy klucza (403 `ip_not_allowed`), zakres (403 `insufficient_scope`), właściciel klucza (403 `key_owner_not_authorized`), plan (403 `feature_not_available_on_plan`).\n\nKlucz z zakresem wrażliwym albo zawężeniem (adresy IP, salony) działa wyłącznie pod `/api/rest/v1`. W MCP, narzędziach AI i moście Booksy taki klucz dostaje 403 `api_key_path_forbidden`.\n\n## Limity\n\nLimity liczą się wspólnie dla wszystkich tras jednego klucza API: odczyty 120 zapytań na minutę, zapisy 60 zapytań na minutę (osobne liczniki odczytów i zapisów). Niezależnie od klucza obowiązuje limit 300 zapytań na minutę z jednego adresu IP, odczyty i zapisy razem. Po przekroczeniu któregokolwiek: 429 `rate_limited` z `details.retry_after` (sekundy) i nagłówkiem `Retry-After`. Treść żądania ma najwyżej 64 KB; dłuższa daje 400 `invalid_request` z `details.reason = \"body_too_large\"`.\n\n## Błędy\n\nKażdy błąd ma ten sam kształt: `{ \"error\": { \"code\", \"message\", \"details\"?, \"request_id\" } }`. Rozgałęziaj się po `code` (lista w schemacie `Error`, pole `x-error-codes`), nie po treści `message` (po polsku, może się zmienić). `request_id` podaj przy zgłoszeniu. Obcy i nieistniejący zasób to ten sam 404 `not_found`.\n\n## Konwencje\n\nKwoty w groszach (`*_cents`, liczby całkowite) w złotówkach: API nie ma pola waluty, zamówienie w innej walucie przelicz przed wysłaniem. Czasy w ISO 8601. Identyfikatory to nieprzezroczyste napisy (UUID). Listy są stronicowane kursorem (`limit`, `cursor` → `next_cursor`, `null` = ostatnia strona).\n\n## Idempotencja\n\nKażdy zapis wymaga nagłówka `Idempotency-Key` (1-255 znaków `A-Z a-z 0-9 _ - : .`). Znak `#` z numeru zamówienia jest tu niedozwolony: pomiń go. Ponowienie z tym samym kluczem i tą samą treścią zwraca zapisaną odpowiedź z nagłówkiem `Idempotent-Replay: true` - bez drugiego skutku.\n- Klucze są osobne dla każdego klucza API: nowy klucz API to nowa przestrzeń kluczy idempotencji.\n- Porównywane są metoda, ścieżka i treść (bez query string). Ten sam klucz z inną treścią = 409 `idempotency_key_reused`. Ścieżka jest porównywana dosłownie, więc ten sam klucz z inaczej zapisaną ścieżką (ukośnik na końcu, inne kodowanie identyfikatora) też daje 409 `idempotency_key_reused`.\n- Zapamiętywane są wyłącznie odpowiedzi 2xx. Po błędzie ten sam klucz można ponowić z poprawioną treścią.\n- Równoległe żądanie z tym samym kluczem czeka na pierwsze i dostaje jego odpowiedź jako powtórkę.\n- Treść jest walidowana przed kontrolą klucza: zła treść daje 400 `invalid_request` nawet bez nagłówka.\n- Niezależnie od klucza pozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: 409 `order_line_already_fulfilled` z `details.existing_id`.\n\n## Próba bez skutków (dry-run)\n\nNagłówek `Silk-Dry-Run: 1` wykonuje zapis w całości i go wycofuje: odpowiedź ma `\"dry_run\": true`, nagłówek `Silk-Dry-Run: 1`, a obiekty, które dopiero by powstały, mają `id: null`. Brak nagłówka albo `0` = zwykły zapis; każda inna wartość = 400 `invalid_request`. Dry-run z kluczem idempotencji już użytym w prawdziwym zapisie zwraca zapisaną PRAWDZIWĄ odpowiedź (z `\"dry_run\": false`) oraz `Silk-Dry-Run: 1`.\n\n## Zamówienia sklepu\n\nKażdy zapis podaje `external_order_id` (1-100 znaków, przycinany ze spacji; podawaj numer widoczny dla klientki, bo po nim recepcja znajdzie voucher w kasie), opcjonalnie `external_order_line_id` i `shop` (`shopify`, `woocommerce`, `other` - domyślnie `other`). W ścieżce (`GET /orders/{external_order_id}`) znak `#` koduj jako `%23`. Unieważnić (zwrot) można wyłącznie obiekt utworzony przez API dla tego samego zamówienia (`external_order_id` + `shop`) - każdy inny przypadek to 404.\n\n## Klientki i zgody\n\nOdpowiedzi nie niosą danych osobowych - wyłącznie identyfikatory kart (wyjątek: `recipient_phone`, który podał sam sklep). Zgody marketingowe ze sklepu to wyłącznie nadanie. Wysyłaj `consents.sms` lub `consents.email` tylko wtedy, gdy klientka zaznaczyła w sklepie osobną zgodę na marketing w tym kanale, z datą jej udzielenia w `granted_at`: zakup ani akceptacja regulaminu nie są zgodą. Treść zgody ustala salon, a sklep przechowuje dowód jej udzielenia. Zgoda starsza niż ostatnie cofnięcie kanału jest pomijana, a zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty. Silk niczego nie wysyła klientce przy wydaniu vouchera ani karnetu.\n\n## VAT i fiskalizacja\n\nVoucher kwotowy: sprzedaż to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia paragonu fiskalnego, salon fiskalizuje przy realizacji. Karnet: sprzedaż fiskalizuje sklep; Silk nie wystawia paragonu przy sprzedaży ze sklepu."
+  },
+  "servers": [
+    {
+      "url": "https://app.silkcrm.net/api/rest/v1",
+      "description": "Produkcja"
+    }
+  ],
+  "security": [
+    {
+      "apiKey": [],
+      "requestSignature": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Katalog",
+      "description": "Oferta salonu do pokazania w sklepie: salony, usługi, specjalistki, szablony karnetów."
+    },
+    {
+      "name": "Klientki",
+      "description": "Karta klientki salonu po telefonie lub e-mailu z zamówienia."
+    },
+    {
+      "name": "Rezerwacje",
+      "description": "Zapis i zmiana wizyt według reguł panelu salonu. Zakres `write:appointments`, a kwoty `write:prices`."
+    },
+    {
+      "name": "Vouchery",
+      "description": "Vouchery kwotowe sprzedane w sklepie: wydanie, odczyt, zwrot."
+    },
+    {
+      "name": "Karnety",
+      "description": "Karnety sprzedane w sklepie: wydanie, odczyt, zwrot."
+    },
+    {
+      "name": "Zamówienia",
+      "description": "Wszystko, co Silk utworzył dla zamówienia sklepu."
+    }
+  ],
+  "paths": {
+    "/locations": {
+      "get": {
+        "operationId": "listLocations",
+        "summary": "Lista salonów",
+        "description": "Salony (lokalizacje) konta, posortowane po identyfikatorze. `accepts_online_bookings` mówi, czy salon przyjmuje rezerwacje online; katalog usług i specjalistek odpowiada także dla salonu, który ich nie przyjmuje.",
+        "tags": [
+          "Katalog"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista salonów",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocationList"
+                },
+                "examples": {
+                  "listLocations": {
+                    "summary": "Salony konta",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000001",
+                          "name": "Salon Alicja - Centrum",
+                          "address": "ul. Marszałkowska 10",
+                          "city": "Warszawa",
+                          "phone": "+48221234567",
+                          "timezone": "Europe/Warsaw",
+                          "accepts_online_bookings": true
+                        },
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000002",
+                          "name": "Salon Alicja - Mokotów",
+                          "address": "ul. Puławska 120",
+                          "city": "Warszawa",
+                          "phone": "+48221234567",
+                          "timezone": "Europe/Warsaw",
+                          "accepts_online_bookings": false
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{location_id}/services": {
+      "get": {
+        "operationId": "listServices",
+        "summary": "Usługi salonu",
+        "description": "Usługi widoczne online (bez archiwalnych i ukrytych, dostępnych tylko z linku). Odpowiada także dla salonu, który nie przyjmuje rezerwacji online (patrz `accepts_online_bookings` w `GET /locations`). Ceny w groszach; `price_mode` mówi, które pola ceny są wypełnione.",
+        "tags": [
+          "Katalog"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "location_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usługi salonu",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceList"
+                },
+                "examples": {
+                  "listServices": {
+                    "summary": "Usługi salonu widoczne online",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000003",
+                          "name": "Manicure hybrydowy",
+                          "category": "Paznokcie",
+                          "duration_minutes": 60,
+                          "price_mode": "fixed",
+                          "price_cents": 12000,
+                          "price_min_cents": null,
+                          "price_max_cents": null,
+                          "variants": [],
+                          "requires_specialist": true
+                        },
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000004",
+                          "name": "Strzyżenie damskie",
+                          "category": "Fryzjerstwo",
+                          "duration_minutes": 45,
+                          "price_mode": "range",
+                          "price_cents": null,
+                          "price_min_cents": 10000,
+                          "price_max_cents": 16000,
+                          "variants": [
+                            {
+                              "key": "krotkie",
+                              "name": "Krótkie",
+                              "price_cents": 10000,
+                              "duration_minutes": 45
+                            },
+                            {
+                              "key": "dlugie",
+                              "name": "Długie",
+                              "price_cents": 16000,
+                              "duration_minutes": 45
+                            }
+                          ],
+                          "requires_specialist": true
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{location_id}/specialists": {
+      "get": {
+        "operationId": "listSpecialists",
+        "summary": "Specjalistki salonu",
+        "description": "Osoby przyjmujące klientki w salonie. `service_ids` wskazuje wyłącznie usługi z `GET /locations/{location_id}/services` (widoczne online). Odpowiada także dla salonu bez rezerwacji online.",
+        "tags": [
+          "Katalog"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "location_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Specjalistki salonu",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecialistList"
+                },
+                "examples": {
+                  "listSpecialists": {
+                    "summary": "Specjalistki salonu",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000005",
+                          "display_name": "Kasia",
+                          "service_ids": [
+                            "8f1c0000-0000-4000-8000-000000000003",
+                            "8f1c0000-0000-4000-8000-000000000004"
+                          ]
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pass-templates": {
+      "get": {
+        "operationId": "listPassTemplates",
+        "summary": "Szablony karnetów",
+        "description": "Aktywne szablony karnetów ze stałą ceną. Sklep może sprzedać wyłącznie szablon z `sellable: true` (salon sprzedaje go poza kasą). Szablony promocyjne („N-ty zabieg za X zł”) nie mają stałej ceny i nie pojawiają się na liście.",
+        "tags": [
+          "Katalog"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Szablony karnetów",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassTemplateList"
+                },
+                "examples": {
+                  "listPassTemplates": {
+                    "summary": "Szablony karnetów",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000006",
+                          "name": "Karnet 5 manicure",
+                          "description": "Pięć wizyt manicure hybrydowego.",
+                          "uses_total": 5,
+                          "price_cents": 50000,
+                          "validity_days": 365,
+                          "service_ids": [
+                            "8f1c0000-0000-4000-8000-000000000003"
+                          ],
+                          "sellable": true
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`, `module_disabled`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended",
+              "module_disabled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/clients/resolve": {
+      "post": {
+        "operationId": "resolveClient",
+        "summary": "Znajdź albo załóż kartę klientki",
+        "description": "Dopasowuje klientkę po telefonie (dowolny zapis, np. `500 100 200`, `+48 500-100-200`), a bez niego po e-mailu; brak dopasowania zakłada nową kartę. Odpowiedź niesie wyłącznie identyfikator karty, nigdy dane osobowe. Dane istniejącej karty nie są nadpisywane.\n\nZgody marketingowe ze sklepu: wyłącznie NADANIE (`granted: true` z chwilą udzielenia). Zgoda jest pomijana, gdy jest starsza niż ostatnie cofnięcie tego kanału przez klientkę; zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty.\n\nKarta nie jest wiązana z pozycją zamówienia - jedna klientka obsługuje wiele zamówień. W dry-runie nowa karta ma `client_id: null`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.\n\nTrasę otwiera też zakres `write:appointments`: integracja rezerwacji zakłada tu kartę, zanim zapisze wizytę.\n\nKlucz zawężony do salonów (`location_ids`) dostaje 403 `insufficient_scope` z `details.reason: \"location_restricted_key\"`: karta klientki i jej zgody obowiązują w całej sieci, więc tę trasę obsługuje tylko klucz bez zawężenia.",
+        "tags": [
+          "Klientki"
+        ],
+        "x-silk-access": "commerce",
+        "x-required-scope": "write:commerce",
+        "x-also-allowed-scopes": [
+          "write:appointments"
+        ],
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveClientRequest"
+              },
+              "examples": {
+                "resolveClient": {
+                  "summary": "Nowa klientka z telefonem, e-mailem i zgodą SMS",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "shop": "shopify",
+                    "client": {
+                      "phone": "500 100 200",
+                      "email": "anna.nowak@example.com",
+                      "first_name": "Anna",
+                      "last_name": "Nowak",
+                      "consents": {
+                        "sms": {
+                          "granted": true,
+                          "granted_at": "2026-11-03T10:00:00.000Z"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Znajdź albo załóż kartę klientki",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveClientResponse"
+                },
+                "examples": {
+                  "resolveClient": {
+                    "summary": "Nowa klientka z telefonem, e-mailem i zgodą SMS",
+                    "value": {
+                      "dry_run": false,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "created": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`.",
+            "x-error-codes": [
+              "idempotency_key_reused"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_identity_required`, `client_limit_reached`.",
+            "x-error-codes": [
+              "client_identity_required",
+              "client_limit_reached"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/appointments": {
+      "post": {
+        "operationId": "createAppointment",
+        "summary": "Zapisz wizytę",
+        "description": "Zapisuje wizytę według reguł panelu salonu, także kolizji, godzin otwarcia, wymogów usługi i czarnej listy. Okna rezerwacji online nie obowiązują. Klucz nie nadpisze żadnej reguły. Skutki jak w panelu: zdarzenia, webhooki, a link do zadatku i SMS według reguł salonu.\n\nCena każdej pozycji pochodzi z cennika, a przy wariancie z cennika wariantów: treść nie przyjmuje kwot. Termin poza grafikiem specjalistki, także gdy nie ma ona grafiku na ten dzień, to 409 `appointment_conflict` z `details.reason: \"specialist_outside_schedule\"`. Pominięta `specialist_id` = przydział jak w panelu.\n\nOdpowiedź powstaje razem z wizytą, przed skutkami zewnętrznymi, więc nie niesie linku do zadatku. Gdy link nie powstanie, wizyta wraca do `confirmed` i `updated_at` się zmienia: pobierz wizytę ponownie przed edycją.\n\nSalon, usługa i specjalistka spoza listy klucza albo innego konta dają ten sam 404 `not_found`. `appointment_conflict` i `appointment_rejected` podają kod powodu w `details.reason`.\n\nWymaga zakresu `write:appointments` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji. `Silk-Dry-Run: 1` sprawdza te same reguły bez żadnego zapisu i bez skutków. Wizytę zapisuje serwis z własną transakcją, więc równoległe żądanie z tym samym kluczem nie czeka: dostaje 409 `idempotency_in_progress` i ponawia z tym samym kluczem.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:write",
+        "x-required-scope": "write:appointments",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAppointmentRequest"
+              },
+              "examples": {
+                "createAppointment": {
+                  "summary": "Wizyta w cenie z cennika",
+                  "value": {
+                    "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                    "requested_start": "2026-11-10T09:00:00.000Z",
+                    "items": [
+                      {
+                        "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                        "specialist_id": "8f1c0000-0000-4000-8000-000000000005"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Zapisz wizytę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Appointment"
+                },
+                "examples": {
+                  "createAppointment": {
+                    "summary": "Wizyta w cenie z cennika",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000010",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "status": "confirmed",
+                      "start": "2026-11-10T09:00:00.000Z",
+                      "end": "2026-11-10T10:00:00.000Z",
+                      "notes": null,
+                      "items": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000011",
+                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                          "service_name": "Manicure hybrydowy",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "duration_minutes": 60,
+                          "variant": null,
+                          "price_cents": 12000,
+                          "discount": null,
+                          "final_price_cents": 12000
+                        }
+                      ],
+                      "total_cents": 12000,
+                      "deposit": {
+                        "required": false,
+                        "amount_cents": null,
+                        "status": null
+                      },
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "updated_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `appointment_conflict`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "appointment_conflict"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `appointment_rejected`.",
+            "x-error-codes": [
+              "client_not_found",
+              "appointment_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/appointments/{id}": {
+      "patch": {
+        "operationId": "updateAppointment",
+        "summary": "Zmień wizytę",
+        "description": "Zmienia termin, klientkę, opis i pozycje wizyty według reguł panelu. `expected_updated_at` to `updated_at` z ostatniego odczytu: wizyta zmieniona w międzyczasie daje 409 `appointment_changed`. `items` zastępuje całą listę pozycji: pozycja bez `appointment_item_id` jest nowa, a pominięta zostaje usunięta. Przekazuj `specialist_id` także przy pozycji bez zmian: pominięta albo `null` to przydział jak przy „Dowolny pracownik”.\n\nKwoty wymagają zakresu `write:prices`. Bez niego `price`, `discount` (także `null`) i `price_reason` dają 403 `insufficient_scope` z `details.required_scope: \"write:prices\"`. Tak samo usunięcie, zamiana albo zmiana usługi lub wariantu pozycji, która ma rabat albo cenę inną niż w cenniku, bo każda z tych operacji zmienia kwotę. Pozycję w cenie z cennika można bez tego zakresu usunąć, zamienić i dodać: nowa cena pochodzi z cennika. Zmiana kwoty wymaga `price_reason` (3-300 znaków), inaczej 422 `appointment_rejected`.\n\n`price` w groszach. `discount`: `percent` to procent, `amount` to grosze. `write:prices` nie otwiera nadpisania kolizji: treść nie przyjmuje `manager_override`.\n\nWizyta zakończona pozwala zmienić tylko kwoty i opis, a rozliczona, odwołana i nieobecność tylko opis: inne zmiany dają 409 `appointment_conflict`. Zadatek nie jest przeliczany. Dry-run pokazuje stan po zmianie, a `id` pozycji, która dopiero by powstała, to `null`.\n\nWymaga zakresu `write:appointments` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji. `Silk-Dry-Run: 1` sprawdza te same reguły bez żadnego zapisu i bez skutków. Wizytę zapisuje serwis z własną transakcją, więc równoległe żądanie z tym samym kluczem nie czeka: dostaje 409 `idempotency_in_progress` i ponawia z tym samym kluczem.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:write",
+        "x-required-scope": "write:appointments",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAppointmentRequest"
+              },
+              "examples": {
+                "updateAppointment": {
+                  "summary": "Nowy termin i opis wizyty",
+                  "value": {
+                    "expected_updated_at": "2026-11-03T10:15:00.000Z",
+                    "start": "2026-11-10T09:00:00.000Z",
+                    "notes": "Klientka prosi o późniejszą godzinę"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Zmień wizytę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Appointment"
+                },
+                "examples": {
+                  "updateAppointment": {
+                    "summary": "Nowy termin i opis wizyty",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000010",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "status": "confirmed",
+                      "start": "2026-11-10T09:00:00.000Z",
+                      "end": "2026-11-10T10:00:00.000Z",
+                      "notes": "Klientka prosi o późniejszą godzinę",
+                      "items": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000011",
+                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                          "service_name": "Manicure hybrydowy",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "duration_minutes": 60,
+                          "variant": null,
+                          "price_cents": 12000,
+                          "discount": null,
+                          "final_price_cents": 12000
+                        }
+                      ],
+                      "total_cents": 12000,
+                      "deposit": {
+                        "required": false,
+                        "amount_cents": null,
+                        "status": null
+                      },
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "updated_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `appointment_conflict`, `appointment_changed`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "appointment_conflict",
+              "appointment_changed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `appointment_rejected`.",
+            "x-error-codes": [
+              "client_not_found",
+              "appointment_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vouchers": {
+      "post": {
+        "operationId": "createVoucher",
+        "summary": "Wydaj voucher kwotowy",
+        "description": "Voucher kwotowy sprzedany w sklepie. Odbiorczyni to DOKŁADNIE jedno z: `client_id`, `client` (znajdź albo załóż kartę) i `recipient_phone` (numer bez karty - voucher czeka pod nim). Opcjonalna `purchaser` to osoba płacąca, gdy voucher jest prezentem.\n\n`paid_cents < amount_cents` = sprzedaż z rabatem: wartość vouchera zostaje pełna, zapłata trafia do `paid_cents`. Kwota musi mieścić się w zakresie ustawionym przez salon (422 `voucher_amount_out_of_range` z `details.min_cents`/`max_cents`).\n\nVAT i fiskalizacja: sprzedaż vouchera to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia za nią paragonu fiskalnego, salon fiskalizuje przy realizacji vouchera. Silk niczego nie wysyła klientce (ani SMS, ani e-mail) i nie generuje kodu: w salonie voucher znajduje się po karcie klientki, po numerze telefonu (realizację potwierdza kod SMS) albo po numerze zamówienia.\n\nPozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "tags": [
+          "Vouchery"
+        ],
+        "x-silk-access": "commerce",
+        "x-required-scope": "write:commerce",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVoucherRequest"
+              },
+              "examples": {
+                "createVoucherDryRun": {
+                  "summary": "Próba (Silk-Dry-Run: 1) - nic nie zostaje zapisane, id = null",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "external_order_line_id": "1",
+                    "shop": "shopify",
+                    "amount_cents": 20000,
+                    "paid_cents": 18000,
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                    "gift_message": "Wszystkiego najlepszego!"
+                  }
+                },
+                "createVoucher": {
+                  "summary": "Voucher 200 zł sprzedany z rabatem za 180 zł",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "external_order_line_id": "1",
+                    "shop": "shopify",
+                    "amount_cents": 20000,
+                    "paid_cents": 18000,
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                    "gift_message": "Wszystkiego najlepszego!"
+                  }
+                },
+                "idempotencyReplay": {
+                  "summary": "Ponowienie z tym samym Idempotency-Key - ta sama odpowiedź, bez drugiego vouchera",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "external_order_line_id": "1",
+                    "shop": "shopify",
+                    "amount_cents": 20000,
+                    "paid_cents": 18000,
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                    "gift_message": "Wszystkiego najlepszego!"
+                  }
+                },
+                "errorVoucherOutOfRange": {
+                  "summary": "Kwota poza zakresem ustawionym przez salon",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "external_order_line_id": "2",
+                    "shop": "shopify",
+                    "amount_cents": 100000,
+                    "paid_cents": 100000,
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                    "gift_message": "Wszystkiego najlepszego!"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Wydaj voucher kwotowy",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voucher"
+                },
+                "examples": {
+                  "createVoucherDryRun": {
+                    "summary": "Próba (Silk-Dry-Run: 1) - nic nie zostaje zapisane, id = null",
+                    "value": {
+                      "id": null,
+                      "status": "active",
+                      "amount_cents": 20000,
+                      "balance_cents": 20000,
+                      "paid_cents": 18000,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "recipient_phone": null,
+                      "purchaser_client_id": null,
+                      "gift_message": "Wszystkiego najlepszego!",
+                      "expires_at": null,
+                      "external_order_id": "#1043",
+                      "created_at": null,
+                      "dry_run": true
+                    }
+                  },
+                  "createVoucher": {
+                    "summary": "Voucher 200 zł sprzedany z rabatem za 180 zł",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000008",
+                      "status": "active",
+                      "amount_cents": 20000,
+                      "balance_cents": 20000,
+                      "paid_cents": 18000,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "recipient_phone": null,
+                      "purchaser_client_id": null,
+                      "gift_message": "Wszystkiego najlepszego!",
+                      "expires_at": null,
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  },
+                  "idempotencyReplay": {
+                    "summary": "Ponowienie z tym samym Idempotency-Key - ta sama odpowiedź, bez drugiego vouchera",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000008",
+                      "status": "active",
+                      "amount_cents": 20000,
+                      "balance_cents": 20000,
+                      "paid_cents": 18000,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "recipient_phone": null,
+                      "purchaser_client_id": null,
+                      "gift_message": "Wszystkiego najlepszego!",
+                      "expires_at": null,
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`, `module_disabled`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended",
+              "module_disabled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `order_line_already_fulfilled`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "order_line_already_fulfilled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `vouchers_disabled`, `voucher_amount_out_of_range`, `payment_exceeds_value`.",
+            "x-error-codes": [
+              "client_not_found",
+              "client_identity_required",
+              "client_limit_reached",
+              "vouchers_disabled",
+              "voucher_amount_out_of_range",
+              "payment_exceeds_value"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "errorVoucherOutOfRange": {
+                    "summary": "Kwota poza zakresem ustawionym przez salon",
+                    "value": {
+                      "error": {
+                        "code": "voucher_amount_out_of_range",
+                        "message": "Kwota vouchera jest poza zakresem ustawionym przez salon.",
+                        "details": {
+                          "min_cents": 5000,
+                          "max_cents": 50000
+                        },
+                        "request_id": "req-8f1c0001"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vouchers/{id}": {
+      "get": {
+        "operationId": "getVoucher",
+        "summary": "Odczytaj voucher",
+        "description": "Aktualny stan vouchera: saldo, status, ważność. `external_order_id` = numer zamówienia sklepu, z którego voucher powstał (`null` dla vouchera z kasy salonu).",
+        "tags": [
+          "Vouchery"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Odczytaj voucher",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voucher"
+                },
+                "examples": {
+                  "getVoucher": {
+                    "summary": "Stan vouchera",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000008",
+                      "status": "active",
+                      "amount_cents": 20000,
+                      "balance_cents": 20000,
+                      "paid_cents": 18000,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "recipient_phone": null,
+                      "purchaser_client_id": null,
+                      "gift_message": "Wszystkiego najlepszego!",
+                      "expires_at": null,
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/vouchers/{id}/void": {
+      "post": {
+        "operationId": "voidVoucher",
+        "summary": "Unieważnij voucher (zwrot w sklepie)",
+        "description": "Zwrot zamówienia w sklepie. Unieważnić można wyłącznie obiekt utworzony przez API dla TEGO SAMEGO zamówienia (`external_order_id` + `shop` z treści; pozycja nie musi się zgadzać). Voucher lub karnet z kasy salonu, z innego zamówienia, obcy, innego rodzaju i nieistniejący dają ten sam 404 `not_found`. Obiekt zrealizowany choćby w części (każda niezwrócona realizacja, także voucher wykorzystany w całości albo wygasły po realizacji) = 409 `fund_partially_used`; zamknięty bez niezwróconej realizacji (już unieważniony, wygasły nietknięty) = 409 `fund_already_closed`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "tags": [
+          "Vouchery"
+        ],
+        "x-silk-access": "commerce",
+        "x-required-scope": "write:commerce",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidFundRequest"
+              },
+              "examples": {
+                "voidVoucher": {
+                  "summary": "Zwrot vouchera w sklepie",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "shop": "shopify",
+                    "reason": "Klientka zwróciła zamówienie"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unieważnij voucher (zwrot w sklepie)",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Voucher"
+                },
+                "examples": {
+                  "voidVoucher": {
+                    "summary": "Zwrot vouchera w sklepie",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000008",
+                      "status": "void",
+                      "amount_cents": 20000,
+                      "balance_cents": 0,
+                      "paid_cents": 18000,
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "recipient_phone": null,
+                      "purchaser_client_id": null,
+                      "gift_message": "Wszystkiego najlepszego!",
+                      "expires_at": null,
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `fund_partially_used`, `fund_already_closed`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "fund_partially_used",
+              "fund_already_closed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/passes": {
+      "post": {
+        "operationId": "createPass",
+        "summary": "Wydaj karnet",
+        "description": "Karnet z szablonu, który salon sprzedaje poza kasą (`sellable: true` w `GET /pass-templates`). Karnet wymaga karty klientki: DOKŁADNIE jedno z `client_id` i `client`.\n\n`paid_cents` mniejsze od ceny szablonu = sprzedaż z rabatem: liczba wejść zostaje z szablonu, wartość jednego wejścia (`unit_value_cents`) liczy się od zapłaty.\n\nVAT i fiskalizacja: sprzedaż karnetu fiskalizuje sklep - Silk nie wystawia paragonu. Silk niczego nie wysyła klientce.\n\nPozycja zamówienia realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "tags": [
+          "Karnety"
+        ],
+        "x-silk-access": "commerce",
+        "x-required-scope": "write:commerce",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePassRequest"
+              },
+              "examples": {
+                "createPass": {
+                  "summary": "Karnet z szablonu sprzedawanego poza kasą, z rabatem",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "external_order_line_id": "3",
+                    "shop": "shopify",
+                    "template_id": "8f1c0000-0000-4000-8000-000000000006",
+                    "paid_cents": 45000,
+                    "client_id": "8f1c0000-0000-4000-8000-000000000007"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Wydaj karnet",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pass"
+                },
+                "examples": {
+                  "createPass": {
+                    "summary": "Karnet z szablonu sprzedawanego poza kasą, z rabatem",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000009",
+                      "status": "active",
+                      "template_id": "8f1c0000-0000-4000-8000-000000000006",
+                      "name": "Karnet 5 manicure",
+                      "uses_total": 5,
+                      "uses_left": 5,
+                      "paid_cents": 45000,
+                      "unit_value_cents": 9000,
+                      "service_ids": [
+                        "8f1c0000-0000-4000-8000-000000000003"
+                      ],
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "expires_at": "2027-11-03T10:15:00.000Z",
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`, `module_disabled`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended",
+              "module_disabled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `order_line_already_fulfilled`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "order_line_already_fulfilled"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `passes_disabled`, `pass_template_not_sellable`, `pass_template_promotional`, `payment_exceeds_value`.",
+            "x-error-codes": [
+              "client_not_found",
+              "client_identity_required",
+              "client_limit_reached",
+              "passes_disabled",
+              "pass_template_not_sellable",
+              "pass_template_promotional",
+              "payment_exceeds_value"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/passes/{id}": {
+      "get": {
+        "operationId": "getPass",
+        "summary": "Odczytaj karnet",
+        "description": "Aktualny stan karnetu: pozostałe wejścia, status, ważność. `external_order_id` = numer zamówienia sklepu, z którego karnet powstał (`null` dla karnetu z kasy salonu).",
+        "tags": [
+          "Karnety"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Odczytaj karnet",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pass"
+                },
+                "examples": {
+                  "getPass": {
+                    "summary": "Stan karnetu",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000009",
+                      "status": "active",
+                      "template_id": "8f1c0000-0000-4000-8000-000000000006",
+                      "name": "Karnet 5 manicure",
+                      "uses_total": 5,
+                      "uses_left": 5,
+                      "paid_cents": 45000,
+                      "unit_value_cents": 9000,
+                      "service_ids": [
+                        "8f1c0000-0000-4000-8000-000000000003"
+                      ],
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "expires_at": "2027-11-03T10:15:00.000Z",
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/passes/{id}/void": {
+      "post": {
+        "operationId": "voidPass",
+        "summary": "Unieważnij karnet (zwrot w sklepie)",
+        "description": "Zwrot zamówienia w sklepie. Unieważnić można wyłącznie obiekt utworzony przez API dla TEGO SAMEGO zamówienia (`external_order_id` + `shop` z treści; pozycja nie musi się zgadzać). Voucher lub karnet z kasy salonu, z innego zamówienia, obcy, innego rodzaju i nieistniejący dają ten sam 404 `not_found`. Obiekt zrealizowany choćby w części (każda niezwrócona realizacja, także voucher wykorzystany w całości albo wygasły po realizacji) = 409 `fund_partially_used`; zamknięty bez niezwróconej realizacji (już unieważniony, wygasły nietknięty) = 409 `fund_already_closed`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "tags": [
+          "Karnety"
+        ],
+        "x-silk-access": "commerce",
+        "x-required-scope": "write:commerce",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidFundRequest"
+              },
+              "examples": {
+                "voidPass": {
+                  "summary": "Zwrot karnetu w sklepie",
+                  "value": {
+                    "external_order_id": "#1043",
+                    "shop": "shopify"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unieważnij karnet (zwrot w sklepie)",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pass"
+                },
+                "examples": {
+                  "voidPass": {
+                    "summary": "Zwrot karnetu w sklepie",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000009",
+                      "status": "void",
+                      "template_id": "8f1c0000-0000-4000-8000-000000000006",
+                      "name": "Karnet 5 manicure",
+                      "uses_total": 5,
+                      "uses_left": 0,
+                      "paid_cents": 45000,
+                      "unit_value_cents": 9000,
+                      "service_ids": [
+                        "8f1c0000-0000-4000-8000-000000000003"
+                      ],
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "expires_at": "2027-11-03T10:15:00.000Z",
+                      "external_order_id": "#1043",
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `fund_partially_used`, `fund_already_closed`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "fund_partially_used",
+              "fund_already_closed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/{external_order_id}": {
+      "get": {
+        "operationId": "getOrder",
+        "summary": "Stan zamówienia sklepu w Silku",
+        "description": "Vouchery i karnety utworzone przez API dla numeru zamówienia, w aktualnym stanie (po zwrocie status `void`). Numer zamówienia jest przycinany ze spacji; `#` koduj jako `%23`. Brak czegokolwiek dla tego numeru = 404 `not_found`.",
+        "tags": [
+          "Zamówienia"
+        ],
+        "x-silk-access": "read",
+        "x-required-scope": "read:*",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "external_order_id",
+            "in": "path",
+            "required": true,
+            "description": "Numer zamówienia sklepu, przycinany ze spacji, wielkość liter ma znaczenie. Znak `#` koduj jako `%23` (np. `/orders/%231043`) - surowy `#` zaczyna fragment adresu i nie dociera do serwera.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "shop",
+            "in": "query",
+            "required": false,
+            "description": "Zawęża do zamówień jednego sklepu. Bez parametru: wszystkie sklepy, a przy kilku `shop` w odpowiedzi = `null`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "shopify",
+                "woocommerce",
+                "other"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stan zamówienia sklepu w Silku",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                },
+                "examples": {
+                  "getOrder": {
+                    "summary": "Wszystko, co Silk utworzył dla zamówienia #1043 (# zakodowany jako %23)",
+                    "value": {
+                      "external_order_id": "#1043",
+                      "shop": "shopify",
+                      "vouchers": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000008",
+                          "status": "active",
+                          "amount_cents": 20000,
+                          "balance_cents": 20000,
+                          "paid_cents": 18000,
+                          "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                          "recipient_phone": null,
+                          "purchaser_client_id": null,
+                          "gift_message": "Wszystkiego najlepszego!",
+                          "expires_at": null,
+                          "external_order_id": "#1043",
+                          "created_at": "2026-11-03T10:15:00.000Z"
+                        }
+                      ],
+                      "passes": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000009",
+                          "status": "active",
+                          "template_id": "8f1c0000-0000-4000-8000-000000000006",
+                          "name": "Karnet 5 manicure",
+                          "uses_total": 5,
+                          "uses_left": 5,
+                          "paid_cents": 45000,
+                          "unit_value_cents": 9000,
+                          "service_ids": [
+                            "8f1c0000-0000-4000-8000-000000000003"
+                          ],
+                          "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                          "expires_at": "2027-11-03T10:15:00.000Z",
+                          "external_order_id": "#1043",
+                          "created_at": "2026-11-03T10:15:00.000Z"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`.",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "silk_live_…",
+        "description": "Klucz API salonu (`silk_live_…`) w nagłówku `Authorization: Bearer …`."
+      },
+      "requestSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Silk-Signature",
+        "description": "Podpis każdego żądania: `v1=` i heks HMAC-SHA256 sekretem podpisu (`silk_sig_…`, widocznym raz przy tworzeniu klucza) z tekstu złożonego z sześciu wierszy rozdzielonych `\\n`, bez `\\n` na końcu: `v1`, `Silk-Timestamp`, `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie jak w żądaniu (np. `/api/rest/v1/vouchers`, nie `/vouchers`), sha256 heks surowej treści (dla pustej treści sha256 pustego napisu). Wymaga też nagłówków `Silk-Timestamp` i `Silk-Nonce`."
+      }
+    },
+    "parameters": {
+      "SilkTimestamp": {
+        "name": "Silk-Timestamp",
+        "in": "header",
+        "required": true,
+        "description": "Czas uniksowy w sekundach, podpisywany razem z żądaniem. Różnica względem serwera nie większa niż 300 s, inaczej 401 `signature_expired`.",
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]{1,15}$"
+        }
+      },
+      "SilkNonce": {
+        "name": "Silk-Nonce",
+        "in": "header",
+        "required": true,
+        "description": "Jednorazowy znacznik żądania, 16-64 znaków `A-Z a-z 0-9 _ -`. Powtórzony dla tego samego klucza = 401 `signature_replayed`.",
+        "schema": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        }
+      },
+      "SilkSignature": {
+        "name": "Silk-Signature",
+        "in": "header",
+        "required": true,
+        "description": "`v1=` i heks HMAC-SHA256 podpisywanego tekstu (patrz schemat bezpieczeństwa `requestSignature`).",
+        "schema": {
+          "type": "string",
+          "pattern": "^v1=[0-9a-f]{64}$"
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "Klucz idempotencji zapisu, osobny dla każdego klucza API. Ten sam klucz i ta sama treść = powtórka zapisanej odpowiedzi; ta sama wartość z inną treścią = 409 `idempotency_key_reused`. Brak = 400 `idempotency_key_required`, zły format = 400 `invalid_request`.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "pattern": "^[A-Za-z0-9_\\-:.]{1,255}$"
+        }
+      },
+      "SilkDryRun": {
+        "name": "Silk-Dry-Run",
+        "in": "header",
+        "required": false,
+        "description": "`1` = próba bez skutków (zapis wycofany), `0` albo brak = zwykły zapis. Każda inna wartość = 400 `invalid_request`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "0",
+            "1"
+          ]
+        }
+      }
+    },
+    "headers": {
+      "IdempotentReplay": {
+        "description": "`true`, gdy odpowiedź jest powtórką zapisanej odpowiedzi dla tego samego `Idempotency-Key`.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
+        }
+      },
+      "SilkDryRun": {
+        "description": "`1`, gdy zapytanie było próbą (dry-run).",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "1"
+          ]
+        }
+      },
+      "RetryAfter": {
+        "description": "Po ilu sekundach można ponowić zapytanie.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "SilkKeyExpiresAt": {
+        "description": "Czas wygaśnięcia klucza API (ISO 8601). Pojawia się w odpowiedziach, które przeszły kontrolę klucza, i tylko dla klucza z datą ważności.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "schemas": {
+      "ConsentGrant": {
+        "description": "Nadanie zgody marketingowej ze sklepu z chwilą jej udzielenia. Cofnąć zgody sklep nie może.",
+        "type": "object",
+        "properties": {
+          "granted": {
+            "type": "boolean",
+            "const": true
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "granted",
+          "granted_at"
+        ],
+        "additionalProperties": false
+      },
+      "ClientInput": {
+        "description": "Klientka podana przez sklep: wymagany telefon albo e-mail (inaczej 422 `client_identity_required`).",
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 255,
+            "format": "email",
+            "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+          },
+          "first_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "last_name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "consents": {
+            "type": "object",
+            "properties": {
+              "sms": {
+                "$ref": "#/components/schemas/ConsentGrant"
+              },
+              "email": {
+                "$ref": "#/components/schemas/ConsentGrant"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "PurchaserInput": {
+        "description": "Kupująca vouchera (prezent): dokładnie jedno z `client_id` i `client`.",
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client": {
+            "$ref": "#/components/schemas/ClientInput"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResolveClientRequest": {
+        "description": "Treść `POST /clients/resolve`.",
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "external_order_line_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "shop": {
+            "type": "string",
+            "enum": [
+              "shopify",
+              "woocommerce",
+              "other"
+            ]
+          },
+          "client": {
+            "$ref": "#/components/schemas/ClientInput"
+          }
+        },
+        "required": [
+          "external_order_id",
+          "client"
+        ],
+        "additionalProperties": false
+      },
+      "CreateVoucherRequest": {
+        "description": "Treść `POST /vouchers`: dokładnie jedno z `client_id`, `client`, `recipient_phone`.",
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "external_order_line_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "shop": {
+            "type": "string",
+            "enum": [
+              "shopify",
+              "woocommerce",
+              "other"
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "paid_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "client_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client": {
+            "$ref": "#/components/schemas/ClientInput"
+          },
+          "recipient_phone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "purchaser": {
+            "$ref": "#/components/schemas/PurchaserInput"
+          },
+          "gift_message": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "external_order_id",
+          "amount_cents",
+          "paid_cents"
+        ],
+        "additionalProperties": false
+      },
+      "CreatePassRequest": {
+        "description": "Treść `POST /passes`: dokładnie jedno z `client_id` i `client`.",
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "external_order_line_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "shop": {
+            "type": "string",
+            "enum": [
+              "shopify",
+              "woocommerce",
+              "other"
+            ]
+          },
+          "template_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "paid_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "client_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client": {
+            "$ref": "#/components/schemas/ClientInput"
+          }
+        },
+        "required": [
+          "external_order_id",
+          "template_id",
+          "paid_cents"
+        ],
+        "additionalProperties": false
+      },
+      "CreateAppointmentRequest": {
+        "description": "Treść `POST /appointments`: bez kwot, cena pochodzi z cennika. `requested_start` to początek usługi.",
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "client_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "requested_start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "specialist_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "variant": {
+                  "type": "object",
+                  "properties": {
+                    "option_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "quantity": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    }
+                  },
+                  "required": [
+                    "option_id"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "service_id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "location_id",
+          "requested_start",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateAppointmentRequest": {
+        "description": "Treść `PATCH /appointments/{id}`: `price`, `discount` i `price_reason` wymagają zakresu `write:prices`.",
+        "type": "object",
+        "properties": {
+          "expected_updated_at": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "client_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_reason": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "appointment_item_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "service_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "specialist_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "option_id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100000
+                        }
+                      },
+                      "required": [
+                        "option_id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "duration_minutes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 5,
+                      "maximum": 720
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 99999999
+                },
+                "discount": {
+                  "anyOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "percent"
+                            },
+                            "value": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "amount"
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 99999999
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "service_id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "expected_updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "VoidFundRequest": {
+        "description": "Treść zwrotu: numer zamówienia, z którego powstał obiekt; `reason` domyślnie „Zwrot w sklepie internetowym”.",
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "external_order_line_id": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "shop": {
+            "type": "string",
+            "enum": [
+              "shopify",
+              "woocommerce",
+              "other"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "external_order_id"
+        ],
+        "additionalProperties": false
+      },
+      "Location": {
+        "description": "Salon (lokalizacja) konta.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "city": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "accepts_online_bookings": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "address",
+          "city",
+          "phone",
+          "timezone",
+          "accepts_online_bookings"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceVariant": {
+        "description": "Wariant usługi; dla wariantów „za jednostkę” cena jednej jednostki.",
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "price_cents",
+          "duration_minutes"
+        ],
+        "additionalProperties": false
+      },
+      "Service": {
+        "description": "Usługa widoczna online. `price_cents` tylko dla `fixed`; `price_min_cents` dla `range`, `from` i `per_hour` (za godzinę); `price_max_cents` tylko dla `range`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "price_mode": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "range",
+              "per_hour",
+              "from"
+            ]
+          },
+          "price_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_min_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "price_max_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ServiceVariant"
+            }
+          },
+          "requires_specialist": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "duration_minutes",
+          "price_mode",
+          "price_cents",
+          "price_min_cents",
+          "price_max_cents",
+          "variants",
+          "requires_specialist"
+        ],
+        "additionalProperties": false
+      },
+      "Specialist": {
+        "description": "Specjalistka salonu z usługami, które wykonuje.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "service_ids"
+        ],
+        "additionalProperties": false
+      },
+      "PassTemplate": {
+        "description": "Szablon karnetu ze stałą ceną; `sellable` = salon sprzedaje go poza kasą.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "uses_total": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "price_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "validity_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sellable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "uses_total",
+          "price_cents",
+          "validity_days",
+          "service_ids",
+          "sellable"
+        ],
+        "additionalProperties": false
+      },
+      "LocationList": {
+        "description": "Strona listy salonów.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Location"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ServiceList": {
+        "description": "Strona listy usług.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "SpecialistList": {
+        "description": "Strona listy specjalistek.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Specialist"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "PassTemplateList": {
+        "description": "Strona listy szablonów karnetów.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PassTemplate"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ResolveClientResponse": {
+        "description": "Identyfikator karty klientki, bez danych osobowych.",
+        "type": "object",
+        "properties": {
+          "dry_run": {
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dry_run",
+          "client_id",
+          "created"
+        ],
+        "additionalProperties": false
+      },
+      "Appointment": {
+        "description": "Wizyta z pozycjami, cenami w groszach i zadatkiem, bez danych osobowych klientki. `updated_at` podaj jako `expected_updated_at` przy zmianie. W dry-runie obiekty, które dopiero by powstały, mają `id: null`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service_id": {
+                  "type": "string"
+                },
+                "service_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "specialist_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_minutes": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "option_id": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "option_id",
+                        "quantity"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price_cents": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "discount": {
+                  "anyOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "percent"
+                            },
+                            "value": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "amount"
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 99999999
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "final_price_cents": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "service_id",
+                "service_name",
+                "specialist_id",
+                "duration_minutes",
+                "variant",
+                "price_cents",
+                "discount",
+                "final_price_cents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deposit": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "amount_cents": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "amount_cents",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "location_id",
+          "client_id",
+          "status",
+          "start",
+          "end",
+          "notes",
+          "items",
+          "total_cents",
+          "deposit",
+          "created_at",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "Voucher": {
+        "description": "Voucher kwotowy. `amount_cents` = wartość, `balance_cents` = saldo, `paid_cents` = zapłata w sklepie. `expires_at` wynika z ustawienia salonu „Ważność vouchera”; `null` = bezterminowo. Voucher wydany przez API jest od razu `active`, potem `used_up`, `expired` albo `void`; `pending_payment` dotyczy wyłącznie sprzedaży w aplikacji klientki. W dry-runie pola obiektów, które dopiero by powstały, są `null`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_payment",
+              "active",
+              "used_up",
+              "expired",
+              "void"
+            ]
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "balance_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paid_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recipient_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purchaser_client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gift_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_order_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "amount_cents",
+          "balance_cents",
+          "paid_cents",
+          "client_id",
+          "recipient_phone",
+          "purchaser_client_id",
+          "gift_message",
+          "expires_at",
+          "external_order_id",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "Pass": {
+        "description": "Karnet. `uses_left` = pozostałe wejścia, `unit_value_cents` = wartość jednego wejścia. W dry-runie pola obiektów, które dopiero by powstały, są `null`.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_payment",
+              "active",
+              "used_up",
+              "expired",
+              "void"
+            ]
+          },
+          "template_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "uses_total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uses_left": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "paid_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unit_value_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "service_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "external_order_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "template_id",
+          "name",
+          "uses_total",
+          "uses_left",
+          "paid_cents",
+          "unit_value_cents",
+          "service_ids",
+          "client_id",
+          "expires_at",
+          "external_order_id",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "Order": {
+        "description": "Vouchery i karnety utworzone przez API dla zamówienia sklepu.",
+        "type": "object",
+        "properties": {
+          "external_order_id": {
+            "type": "string"
+          },
+          "shop": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "shopify",
+                  "woocommerce",
+                  "other"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vouchers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Voucher"
+            }
+          },
+          "passes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pass"
+            }
+          }
+        },
+        "required": [
+          "external_order_id",
+          "shop",
+          "vouchers",
+          "passes"
+        ],
+        "additionalProperties": false
+      },
+      "Error": {
+        "description": "Jedyny kształt błędu API. Kody i statusy: `x-error-codes`.",
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "unauthorized",
+                  "api_key_required",
+                  "signature_required",
+                  "signature_expired",
+                  "signature_invalid",
+                  "signature_replayed",
+                  "signature_unavailable",
+                  "ip_not_allowed",
+                  "insufficient_scope",
+                  "key_owner_not_authorized",
+                  "feature_not_available_on_plan",
+                  "tenant_suspended",
+                  "module_disabled",
+                  "rate_limited",
+                  "invalid_request",
+                  "invalid_cursor",
+                  "not_found",
+                  "idempotency_key_required",
+                  "idempotency_key_reused",
+                  "idempotency_in_progress",
+                  "order_line_already_fulfilled",
+                  "client_not_found",
+                  "client_identity_required",
+                  "client_limit_reached",
+                  "vouchers_disabled",
+                  "voucher_amount_out_of_range",
+                  "passes_disabled",
+                  "pass_template_not_sellable",
+                  "pass_template_promotional",
+                  "payment_exceeds_value",
+                  "fund_partially_used",
+                  "fund_already_closed",
+                  "appointment_conflict",
+                  "appointment_changed",
+                  "appointment_rejected",
+                  "internal_error",
+                  "service_unavailable"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "details": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "request_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false,
+        "x-error-codes": [
+          {
+            "code": "unauthorized",
+            "status": 401,
+            "message": "Brak ważnego klucza API. Podaj go w nagłówku Authorization: Bearer silk_live_…."
+          },
+          {
+            "code": "api_key_required",
+            "status": 403,
+            "message": "To API przyjmuje wyłącznie klucz API salonu (silk_live_…), nie inne sposoby logowania."
+          },
+          {
+            "code": "signature_required",
+            "status": 401,
+            "message": "Żądanie wymaga podpisu: nagłówków Silk-Timestamp, Silk-Nonce i Silk-Signature w poprawnym formacie."
+          },
+          {
+            "code": "signature_expired",
+            "status": 401,
+            "message": "Czas w nagłówku Silk-Timestamp różni się od czasu serwera o więcej niż 5 minut. Podpisz żądanie ponownie, z aktualnym czasem."
+          },
+          {
+            "code": "signature_invalid",
+            "status": 401,
+            "message": "Podpis żądania jest nieprawidłowy. Sprawdź sekret podpisu i podpisywany tekst, w tym ścieżkę z parametrami i treść."
+          },
+          {
+            "code": "signature_replayed",
+            "status": 401,
+            "message": "Ten Silk-Nonce był już użyty z tym kluczem. Każde żądanie, także ponowienie, wymaga nowego nonce."
+          },
+          {
+            "code": "signature_unavailable",
+            "status": 503,
+            "message": "Sprawdzanie podpisów jest chwilowo niedostępne. Spróbuj ponownie za chwilę."
+          },
+          {
+            "code": "ip_not_allowed",
+            "status": 403,
+            "message": "Ten klucz API nie przyjmuje żądań z tego adresu IP."
+          },
+          {
+            "code": "insufficient_scope",
+            "status": 403,
+            "message": "Klucz API nie ma zakresu wymaganego przez tę operację. Zakres podaje pole details.required_scope."
+          },
+          {
+            "code": "key_owner_not_authorized",
+            "status": 403,
+            "message": "Osoba, która utworzyła ten klucz API, nie jest już właścicielem salonu. Właściciel musi utworzyć nowy klucz."
+          },
+          {
+            "code": "feature_not_available_on_plan",
+            "status": 403,
+            "message": "Plan salonu nie obejmuje dostępu przez API."
+          },
+          {
+            "code": "tenant_suspended",
+            "status": 403,
+            "message": "Konto salonu jest zawieszone. Skontaktuj się z obsługą SilkCRM."
+          },
+          {
+            "code": "module_disabled",
+            "status": 403,
+            "message": "Właściciel salonu wyłączył moduł, do którego należy ta operacja. Może go włączyć w Ustawieniach. Klucz modułu podaje pole details.module."
+          },
+          {
+            "code": "rate_limited",
+            "status": 429,
+            "message": "Przekroczono limit zapytań. Spróbuj ponownie za chwilę."
+          },
+          {
+            "code": "invalid_request",
+            "status": 400,
+            "message": "Zapytanie ma niepoprawne parametry albo treść."
+          },
+          {
+            "code": "invalid_cursor",
+            "status": 400,
+            "message": "Kursor stronicowania jest nieprawidłowy. Pobierz listę od początku."
+          },
+          {
+            "code": "not_found",
+            "status": 404,
+            "message": "Nie znaleziono zasobu."
+          },
+          {
+            "code": "idempotency_key_required",
+            "status": 400,
+            "message": "Zapis wymaga nagłówka Idempotency-Key."
+          },
+          {
+            "code": "idempotency_key_reused",
+            "status": 409,
+            "message": "Ten Idempotency-Key był już użyty z inną treścią zapytania."
+          },
+          {
+            "code": "idempotency_in_progress",
+            "status": 409,
+            "message": "Zapis z tym Idempotency-Key jeszcze trwa. Ponów za chwilę z tym samym kluczem."
+          },
+          {
+            "code": "order_line_already_fulfilled",
+            "status": 409,
+            "message": "Ta pozycja zamówienia została już zrealizowana."
+          },
+          {
+            "code": "client_not_found",
+            "status": 422,
+            "message": "Nie znaleziono klientki salonu."
+          },
+          {
+            "code": "client_identity_required",
+            "status": 422,
+            "message": "Podaj numer telefonu albo adres e-mail klientki."
+          },
+          {
+            "code": "client_limit_reached",
+            "status": 422,
+            "message": "Salon osiągnął limit klientek w swoim planie."
+          },
+          {
+            "code": "vouchers_disabled",
+            "status": 422,
+            "message": "Salon nie sprzedaje voucherów."
+          },
+          {
+            "code": "voucher_amount_out_of_range",
+            "status": 422,
+            "message": "Kwota vouchera jest poza zakresem ustawionym przez salon."
+          },
+          {
+            "code": "passes_disabled",
+            "status": 422,
+            "message": "Salon nie sprzedaje karnetów."
+          },
+          {
+            "code": "pass_template_not_sellable",
+            "status": 422,
+            "message": "Tego karnetu nie można sprzedać."
+          },
+          {
+            "code": "pass_template_promotional",
+            "status": 422,
+            "message": "Karnetu promocyjnego nie można sprzedać przez API."
+          },
+          {
+            "code": "payment_exceeds_value",
+            "status": 422,
+            "message": "Kwota zapłaty przekracza wartość vouchera lub karnetu."
+          },
+          {
+            "code": "fund_partially_used",
+            "status": 409,
+            "message": "Voucher lub karnet został już częściowo wykorzystany."
+          },
+          {
+            "code": "fund_already_closed",
+            "status": 409,
+            "message": "Voucher lub karnet jest już zamknięty."
+          },
+          {
+            "code": "appointment_conflict",
+            "status": 409,
+            "message": "Termin koliduje z inną rezerwacją, nieobecnością albo grafikiem. Powód podaje pole details.reason."
+          },
+          {
+            "code": "appointment_changed",
+            "status": 409,
+            "message": "Wizyta zmieniła się w międzyczasie. Pobierz ją ponownie i ponów zmianę z aktualnym updated_at."
+          },
+          {
+            "code": "appointment_rejected",
+            "status": 422,
+            "message": "Salon nie może przyjąć tej rezerwacji. Powód podaje pole details.reason."
+          },
+          {
+            "code": "internal_error",
+            "status": 500,
+            "message": "Wystąpił błąd po stronie Silk. Spróbuj ponownie; jeśli się powtarza, podaj request_id."
+          },
+          {
+            "code": "service_unavailable",
+            "status": 503,
+            "message": "Usługa jest chwilowo niedostępna. Spróbuj ponownie za chwilę."
+          }
+        ]
+      }
+    }
+  }
+}

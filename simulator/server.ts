@@ -1,0 +1,208 @@
+/**
+ * Lokalny symulator API SilkCRM: `npm run simulator`.
+ *
+ * Sprawdza to, na czym najczęściej potyka się wtyczka: podpis, czas, nonce, zakres klucza, kształt treści,
+ * idempotencję i próbę. Nie łączy się z Silkiem i słucha wyłącznie na 127.0.0.1.
+ *
+ * Sterowanie testem (tylko symulator, tych tras nie ma w Silku):
+ *   POST /__sim/next-error {"code":"rate_limited","times":1}   następne żądania dostaną ten błąd
+ *   POST /__sim/webhook {"type":"appointment.created","url":"http://127.0.0.1:3000/webhooks/silkcrm"}
+ *   GET  /__sim/requests                                       odebrane żądania, bez kluczy
+ */
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { isMain } from "../tools/is-main.ts";
+import { listOperations, loadSpec, type Operation } from "../tools/spec.ts";
+import { Salon, SimError } from "./salon.ts";
+import { validate } from "./validate.ts";
+
+type Json = Record<string, unknown>;
+type SimKey = { key: string; secret: string; scopes: string[]; note: string };
+
+/** Klucze zmyślone na potrzeby symulatora. Produkcja ich nie zna. */
+export const SIM_KEYS: readonly SimKey[] = [
+  { key: "silk_sim_shop", secret: "silk_sim_sig_shop", scopes: ["read:*", "write:commerce"], note: "sklep: odczyt, vouchery, karnety" },
+  { key: "silk_sim_booking", secret: "silk_sim_sig_booking", scopes: ["read:*", "write:appointments"], note: "rezerwacje: odczyt i zapis wizyt" },
+  { key: "silk_sim_readonly", secret: "silk_sim_sig_readonly", scopes: ["read:*"], note: "tylko odczyt" },
+];
+export const SIM_WEBHOOK_SECRET = "silk-sim-webhook-secret";
+
+const PREFIX = "/api/rest/v1";
+const BODY_LIMIT = 64 * 1024;
+const WINDOW_SECONDS = 300;
+const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
+
+const spec = loadSpec();
+const operations = listOperations(spec);
+const errorCatalog = new Map((spec.components.schemas.Error?.["x-error-codes"] ?? []).map((item) => [item.code, item]));
+const webhookCatalog = JSON.parse(readFileSync(new URL("../spec/webhook-events.json", import.meta.url), "utf8")) as {
+  events: Array<{ type: string; fields: string[] }>;
+};
+
+function matchOperation(method: string, path: string): { operation: Operation; params: Record<string, string> } | null {
+  for (const operation of operations) {
+    if (operation.method !== method) continue;
+    const pattern = new RegExp(`^${operation.path.replace(/\{([a-z_]+)\}/g, "(?<$1>[^/]+)")}$`);
+    const match = pattern.exec(path);
+    if (match) return { operation, params: Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)])) };
+  }
+  return null;
+}
+
+async function readBody(request: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+const header = (request: IncomingMessage, name: string): string | undefined => {
+  const value = request.headers[name];
+  return typeof value === "string" ? value : undefined;
+};
+
+export type Simulator = { url: string; close: () => Promise<void> };
+
+export async function startSimulator(port = 0): Promise<Simulator> {
+  const salon = new Salon(spec, operations);
+  const nonces = new Set<string>();
+  const stored = new Map<string, { fingerprint: string; status: number; body: Json }>();
+  const forced: string[] = [];
+  const seen: Json[] = [];
+
+  function authenticate(request: IncomingMessage, rawBody: Buffer): SimKey {
+    const key = SIM_KEYS.find((item) => header(request, "authorization") === `Bearer ${item.key}`);
+    if (!key) throw new SimError("unauthorized");
+    const timestamp = header(request, "silk-timestamp");
+    const nonce = header(request, "silk-nonce");
+    const signature = header(request, "silk-signature");
+    if (!timestamp || !nonce || !signature || !/^\d{1,15}$/.test(timestamp) || !/^[A-Za-z0-9_-]{16,64}$/.test(nonce)) throw new SimError("signature_required");
+    if (Math.abs(Date.now() / 1000 - Number(timestamp)) > WINDOW_SECONDS) throw new SimError("signature_expired");
+    const payload = ["v1", timestamp, nonce, request.method, request.url, createHash("sha256").update(rawBody).digest("hex")].join("\n");
+    const expected = Buffer.from(`v1=${createHmac("sha256", key.secret).update(payload).digest("hex")}`);
+    const received = Buffer.from(signature);
+    if (expected.length !== received.length || !timingSafeEqual(expected, received)) throw new SimError("signature_invalid");
+    const used = `${key.key}:${nonce}`;
+    if (nonces.has(used)) throw new SimError("signature_replayed");
+    nonces.add(used);
+    return key;
+  }
+
+  function handleApi(request: IncomingMessage, rawBody: Buffer, url: URL): { status: number; body: Json; headers: Record<string, string> } {
+    const matched = matchOperation(request.method ?? "", url.pathname.slice(PREFIX.length));
+    if (!matched) throw new SimError("not_found", { hint: "Tej operacji nie ma w spec/openapi.json." });
+    const { operation, params } = matched;
+    const key = authenticate(request, rawBody);
+    const scopes = operation.id === "resolveClient" ? [operation.scope, "write:appointments"] : [operation.scope];
+    if (!scopes.some((scope) => key.scopes.includes(scope))) throw new SimError("insufficient_scope", { required_scope: operation.scope });
+    const planned = forced.shift();
+    if (planned) throw new SimError(planned, planned === "rate_limited" ? { retry_after: 1 } : undefined);
+    if (rawBody.length > BODY_LIMIT) throw new SimError("invalid_request", { reason: "body_too_large" });
+
+    if (!operation.write) return { status: 200, body: salon.run(operation, params, url.searchParams, {}, false), headers: {} };
+
+    let body: Json;
+    try {
+      body = JSON.parse(rawBody.toString("utf8")) as Json;
+    } catch {
+      throw new SimError("invalid_request", { issues: ["treść nie jest JSON-em"] });
+    }
+    const issues = operation.requestSchema ? validate(spec, { $ref: `#/components/schemas/${operation.requestSchema}` }, body) : [];
+    if (issues.length) throw new SimError("invalid_request", { issues });
+    const flag = header(request, "silk-dry-run");
+    if (flag !== undefined && flag !== "0" && flag !== "1") throw new SimError("invalid_request", { issues: ["Silk-Dry-Run: 0 albo 1"] });
+    const dryRun = flag === "1";
+    const idempotencyKey = header(request, "idempotency-key");
+    if (!idempotencyKey) throw new SimError("idempotency_key_required");
+    if (!/^[A-Za-z0-9_\-:.]{1,255}$/.test(idempotencyKey)) throw new SimError("invalid_request", { issues: ["Idempotency-Key: zły format"] });
+
+    const dryHeader: Record<string, string> = dryRun ? { "silk-dry-run": "1" } : {};
+    const slot = `${key.key}:${idempotencyKey}`;
+    const fingerprint = createHash("sha256").update(`${request.method} ${url.pathname}\n`).update(rawBody).digest("hex");
+    const previous = stored.get(slot);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new SimError("idempotency_key_reused");
+      return { status: previous.status, body: previous.body, headers: { "idempotent-replay": "true", ...dryHeader } };
+    }
+    const status = Number(Object.keys(operation.raw.responses).find((code) => code.startsWith("2")) ?? 200);
+    const result = salon.run(operation, params, url.searchParams, body, dryRun);
+    if (dryRun) return { status, body: Salon.hideNewIds(operation, result), headers: dryHeader };
+    stored.set(slot, { fingerprint, status, body: result });
+    return { status, body: result, headers: {} };
+  }
+
+  async function sendWebhook(input: Json): Promise<Json> {
+    const target = new URL(String(input.url));
+    if (target.protocol !== "http:" || !LOOPBACK.test(target.host)) throw new SimError("invalid_request", { issues: ["symulator wysyła webhooki tylko na localhost"] });
+    const event = webhookCatalog.events.find((item) => item.type === input.type);
+    if (!event) throw new SimError("invalid_request", { issues: ["nieznany typ zdarzenia, patrz spec/webhook-events.json"] });
+    const timestamp = new Date().toISOString();
+    const delivery = typeof input.delivery_id === "string" ? input.delivery_id : randomUUID();
+    const body = JSON.stringify({
+      id: randomUUID(), type: event.type, version: "v1", timestamp, tenant_id: "8f1c0000-0000-4000-8000-0000000000aa",
+      actor: { id: "8f1c0000-0000-4000-8000-0000000000bb", type: "user" },
+      data: { ...Object.fromEntries(event.fields.map((field) => [field, field.endsWith("_id") ? randomUUID() : "przykład"])), ...(input.data as Json | undefined) },
+    });
+    const signature = createHmac("sha256", SIM_WEBHOOK_SECRET).update(`${timestamp}.${delivery}.${body}`).digest("hex");
+    const response = await fetch(target, {
+      method: "POST", redirect: "manual", body, signal: AbortSignal.timeout(10_000),
+      headers: { "content-type": "application/json", "x-beautycrm-delivery": delivery, "x-beautycrm-event": event.type, "x-beautycrm-timestamp": timestamp, "x-beautycrm-signature": `sha256=${signature}` },
+    });
+    return { delivery_id: delivery, status: response.status };
+  }
+
+  function reply(response: ServerResponse, status: number, body: Json, headers: Record<string, string> = {}): void {
+    response.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers }).end(JSON.stringify(body));
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const rawBody = await readBody(request);
+    try {
+      // Strona otwarta w przeglądarce nie może sterować symulatorem przez podstawioną domenę.
+      if (!LOOPBACK.test(request.headers.host ?? "")) throw new SimError("not_found");
+      const url = new URL(request.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === `${PREFIX}/openapi.json`) return reply(response, 200, spec as unknown as Json);
+      if (url.pathname.startsWith(`${PREFIX}/`)) {
+        seen.push({ method: request.method, path: request.url, dry_run: request.headers["silk-dry-run"] === "1", idempotency_key: request.headers["idempotency-key"] ?? null, body: rawBody.toString("utf8") });
+        const result = handleApi(request, rawBody, url);
+        return reply(response, result.status, result.body, result.headers);
+      }
+      if (request.method === "GET" && url.pathname === "/__sim/requests") return reply(response, 200, { requests: seen });
+      if (request.method === "POST" && url.pathname.startsWith("/__sim/")) {
+        const input = JSON.parse(rawBody.toString("utf8") || "{}") as Json;
+        if (url.pathname === "/__sim/webhook") return reply(response, 200, await sendWebhook(input));
+        if (url.pathname === "/__sim/next-error") {
+          if (!errorCatalog.has(String(input.code))) throw new SimError("invalid_request", { issues: ["nieznany kod błędu"] });
+          for (let i = 0; i < Number(input.times ?? 1); i += 1) forced.push(String(input.code));
+          return reply(response, 200, { queued: forced.length });
+        }
+      }
+      throw new SimError("not_found");
+    } catch (error) {
+      const code = error instanceof SimError ? error.code : "internal_error";
+      if (!(error instanceof SimError)) console.error(error);
+      const entry = errorCatalog.get(code);
+      const details = error instanceof SimError ? error.details : undefined;
+      const retry: Record<string, string> = code === "rate_limited" ? { "retry-after": "1" } : {};
+      reply(response, entry?.status ?? 500, { error: { code, message: entry?.message ?? code, ...(details ? { details } : {}), request_id: `sim-${randomUUID()}` } }, retry);
+    }
+  }
+
+  const server: Server = createServer((request, response) => void handle(request, response));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    }),
+  };
+}
+
+if (isMain(import.meta.url)) {
+  const simulator = await startSimulator(Number(process.env.SILK_SIM_PORT ?? 4010));
+  console.log(`Symulator SilkCRM: ${simulator.url}\n\nSILK_API_URL=${simulator.url}`);
+  for (const item of SIM_KEYS) console.log(`\n# ${item.note}\nSILK_API_KEY=${item.key}\nSILK_SIGNING_SECRET=${item.secret}`);
+  console.log(`\nSILK_WEBHOOK_SECRET=${SIM_WEBHOOK_SECRET}`);
+}

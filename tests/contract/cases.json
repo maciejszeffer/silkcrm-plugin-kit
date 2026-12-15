@@ -1,0 +1,752 @@
+{
+ "calls": [
+  {
+   "name": "odczyt listy z parametrami",
+   "operation": "listLocations",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.name": "Salon Alicja - Centrum"
+    }
+   },
+   "query": {
+    "limit": 2
+   }
+  },
+  {
+   "name": "odczyt z parametrem w ścieżce",
+   "operation": "listServices",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.price_cents": 12000
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ]
+  },
+  {
+   "name": "nieznany salon",
+   "operation": "listSpecialists",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "nie-ma/../takiego salonu"
+   ]
+  },
+  {
+   "name": "zapis bez live jest próbą",
+   "operation": "createVoucher",
+   "expect": {
+    "status": 201,
+    "dryRun": true,
+    "replayed": false,
+    "data": {
+     "id": null,
+     "amount_cents": 20000
+    }
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1",
+   "live": false
+  },
+  {
+   "name": "próba niczego nie zapisała",
+   "operation": "getOrder",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "#1043"
+   ]
+  },
+  {
+   "name": "zapis prawdziwy",
+   "operation": "createVoucher",
+   "expect": {
+    "status": 201,
+    "dryRun": false,
+    "replayed": false,
+    "data": {
+     "status": "active",
+     "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+    }
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1",
+   "live": true,
+   "save": {
+    "voucher": "id"
+   }
+  },
+  {
+   "name": "ponowienie oddaje tę samą odpowiedź",
+   "operation": "createVoucher",
+   "expect": {
+    "status": 201,
+    "replayed": true,
+    "data": {
+     "id": "$voucher"
+    }
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1",
+   "live": true
+  },
+  {
+   "name": "próba z użytym kluczem oddaje prawdziwy zapis",
+   "operation": "createVoucher",
+   "expect": {
+    "status": 201,
+    "dryRun": false,
+    "replayed": true,
+    "data": {
+     "id": "$voucher"
+    }
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1",
+   "live": false
+  },
+  {
+   "name": "ten sam klucz, inna treść",
+   "operation": "createVoucher",
+   "expect": {
+    "apiError": "idempotency_key_reused"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 1,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1",
+   "live": true
+  },
+  {
+   "name": "ta sama pozycja innym kluczem",
+   "operation": "createVoucher",
+   "expect": {
+    "apiError": "order_line_already_fulfilled"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:1b",
+   "live": true
+  },
+  {
+   "name": "odczyt vouchera",
+   "operation": "getVoucher",
+   "expect": {
+    "status": 200,
+    "dryRun": false,
+    "data": {
+     "id": "$voucher",
+     "balance_cents": 20000
+    }
+   },
+   "path": [
+    "$voucher"
+   ]
+  },
+  {
+   "name": "zamówienie po numerze ze znakiem #",
+   "operation": "getOrder",
+   "expect": {
+    "status": 200,
+    "data": {
+     "vouchers.0.id": "$voucher"
+    }
+   },
+   "path": [
+    "#1043"
+   ],
+   "query": {
+    "shop": "woocommerce"
+   }
+  },
+  {
+   "name": "kwota poza zakresem",
+   "operation": "createVoucher",
+   "expect": {
+    "apiError": "voucher_amount_out_of_range"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "2",
+    "shop": "woocommerce",
+    "amount_cents": 100000,
+    "paid_cents": 100000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:2",
+   "live": true
+  },
+  {
+   "name": "nieznane pole w treści",
+   "operation": "createVoucher",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b",
+    "kwota": 1
+   },
+   "key": "order:1043:3",
+   "live": true
+  },
+  {
+   "name": "zwrot cudzego zamówienia",
+   "operation": "voidVoucher",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "$voucher"
+   ],
+   "body": {
+    "external_order_id": "#9",
+    "shop": "woocommerce"
+   },
+   "key": "void:9",
+   "live": true
+  },
+  {
+   "name": "zwrot",
+   "operation": "voidVoucher",
+   "expect": {
+    "status": 200,
+    "data": {
+     "status": "void",
+     "balance_cents": 0
+    }
+   },
+   "path": [
+    "$voucher"
+   ],
+   "body": {
+    "external_order_id": "#1043",
+    "shop": "woocommerce"
+   },
+   "key": "void:1043",
+   "live": true
+  },
+  {
+   "name": "karnet",
+   "operation": "createPass",
+   "expect": {
+    "status": 201,
+    "data": {
+     "uses_left": 5,
+     "unit_value_cents": 9000
+    }
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "5",
+    "shop": "woocommerce",
+    "template_id": "8f1c0000-0000-4000-8000-000000000006",
+    "paid_cents": 45000,
+    "client": {
+     "email": "anna@example.com"
+    }
+   },
+   "key": "order:1043:5",
+   "live": true
+  },
+  {
+   "name": "limit zapytań: klient czeka i ponawia",
+   "operation": "listLocations",
+   "expect": {
+    "status": 200,
+    "sleeps": 2
+   },
+   "forceError": {
+    "code": "rate_limited",
+    "times": 2
+   }
+  },
+  {
+   "name": "zapis w toku: ponowienie tym samym kluczem",
+   "operation": "createVoucher",
+   "expect": {
+    "status": 201,
+    "sleeps": 1,
+    "replayed": false
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "7",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order:1043:7",
+   "live": true,
+   "forceError": {
+    "code": "idempotency_in_progress",
+    "times": 1
+   }
+  },
+  {
+   "name": "uporczywy błąd kończy się po limicie prób",
+   "operation": "listLocations",
+   "expect": {
+    "apiError": "service_unavailable",
+    "sleeps": 3
+   },
+   "forceError": {
+    "code": "service_unavailable",
+    "times": 4
+   }
+  },
+  {
+   "name": "błąd 500 nie jest ponawiany",
+   "operation": "listLocations",
+   "expect": {
+    "apiError": "internal_error",
+    "sleeps": 0
+   },
+   "forceError": {
+    "code": "internal_error",
+    "times": 1
+   }
+  },
+  {
+   "name": "klucz bez zakresu zapisu",
+   "operation": "createVoucher",
+   "expect": {
+    "apiError": "insufficient_scope"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "ro:1",
+   "live": true,
+   "credentials": "readonly"
+  },
+  {
+   "name": "wizyta",
+   "operation": "createAppointment",
+   "expect": {
+    "status": 201,
+    "data": {
+     "total_cents": 12000,
+     "status": "confirmed"
+    }
+   },
+   "body": {
+    "location_id": "8f1c0000-0000-4000-8000-000000000001",
+    "requested_start": "2027-01-11T09:00:00.000Z",
+    "items": [
+     {
+      "service_id": "8f1c0000-0000-4000-8000-000000000003"
+     }
+    ]
+   },
+   "key": "wizyta:1",
+   "live": true,
+   "credentials": "booking",
+   "save": {
+    "wizyta": "id",
+    "wersja": "updated_at"
+   }
+  },
+  {
+   "name": "zmiana wizyty",
+   "operation": "updateAppointment",
+   "expect": {
+    "status": 200,
+    "data": {
+     "notes": "Później"
+    }
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja",
+    "notes": "Później"
+   },
+   "key": "wizyta:1:zmiana",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "zmiana na nieaktualnej wersji",
+   "operation": "updateAppointment",
+   "expect": {
+    "apiError": "appointment_changed"
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja",
+    "notes": "Inaczej"
+   },
+   "key": "wizyta:1:zmiana2",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "zapis bez klucza idempotencji nie wychodzi",
+   "operation": "createVoucher",
+   "expect": {
+    "clientError": "idempotency_key_invalid"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "",
+   "live": true
+  },
+  {
+   "name": "klucz idempotencji ze znakiem #",
+   "operation": "createVoucher",
+   "expect": {
+    "clientError": "idempotency_key_invalid"
+   },
+   "body": {
+    "external_order_id": "#1043",
+    "external_order_line_id": "1",
+    "shop": "woocommerce",
+    "amount_cents": 20000,
+    "paid_cents": 18000,
+    "client": {
+     "phone": "500 100 200",
+     "first_name": "Żaneta"
+    },
+    "gift_message": "Wszystkiego „najlepszego”! 🎁 a/b"
+   },
+   "key": "order#1",
+   "live": true
+  },
+  {
+   "name": "pusty identyfikator",
+   "operation": "getVoucher",
+   "expect": {
+    "clientError": "path_param_invalid"
+   },
+   "path": [
+    ""
+   ]
+  },
+  {
+   "name": "wyjście z trasy kropkami",
+   "operation": "getVoucher",
+   "expect": {
+    "clientError": "path_param_invalid"
+   },
+   "path": [
+    ".."
+   ]
+  },
+  {
+   "name": "nieznany parametr zapytania",
+   "operation": "listLocations",
+   "expect": {
+    "clientError": "query_param_unknown"
+   },
+   "query": {
+    "tenant": "x"
+   }
+  }
+ ],
+ "config": [
+  {
+   "name": "obcy host",
+   "baseUrl": "https://app.silkcrm.net.example.com",
+   "apiKey": "silk_live_x",
+   "error": "config_host_not_allowed"
+  },
+  {
+   "name": "produkcja bez TLS",
+   "baseUrl": "http://app.silkcrm.net",
+   "apiKey": "silk_live_x",
+   "error": "config_host_not_allowed"
+  },
+  {
+   "name": "produkcja na innym porcie",
+   "baseUrl": "https://app.silkcrm.net:8443",
+   "apiKey": "silk_live_x",
+   "error": "config_host_not_allowed"
+  },
+  {
+   "name": "host w danych logowania",
+   "baseUrl": "https://app.silkcrm.net@example.com",
+   "apiKey": "silk_live_x",
+   "error": "config_host_not_allowed"
+  },
+  {
+   "name": "adres ze ścieżką",
+   "baseUrl": "https://app.silkcrm.net/api/v1",
+   "apiKey": "silk_live_x",
+   "error": "config_host_not_allowed"
+  },
+  {
+   "name": "klucz salonu do symulatora",
+   "baseUrl": "http://127.0.0.1:4010",
+   "apiKey": "silk_live_x",
+   "error": "config_key_host_mismatch"
+  },
+  {
+   "name": "klucz symulatora do produkcji",
+   "baseUrl": "https://app.silkcrm.net",
+   "apiKey": "silk_sim_shop",
+   "error": "config_key_host_mismatch"
+  },
+  {
+   "name": "brak klucza",
+   "baseUrl": "https://app.silkcrm.net",
+   "apiKey": "",
+   "error": "config_missing_credentials"
+  },
+  {
+   "name": "produkcja",
+   "baseUrl": "https://app.silkcrm.net",
+   "apiKey": "silk_live_x",
+   "error": null
+  },
+  {
+   "name": "produkcja z ukośnikiem",
+   "baseUrl": "https://app.silkcrm.net/",
+   "apiKey": "silk_live_x",
+   "error": null
+  },
+  {
+   "name": "symulator",
+   "baseUrl": "http://localhost:4010",
+   "apiKey": "silk_sim_shop",
+   "error": null
+  }
+ ],
+ "idempotencyKeys": [
+  {
+   "parts": [
+    "order",
+    1043,
+    "voucher",
+    1
+   ],
+   "expected": "order:1043:voucher:1"
+  },
+  {
+   "parts": [
+    "order",
+    "#1043"
+   ],
+   "expected": "order:-1043.a3f41a6cc5cf1612"
+  },
+  {
+   "parts": [
+    "order",
+    "-1043"
+   ],
+   "expected": "order:-1043"
+  },
+  {
+   "parts": [
+    "żółć 🎁"
+   ],
+   "expected": "------.4f014a6ded760880"
+  },
+  {
+   "parts": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.0d4e2ca9e9cbced7"
+  }
+ ],
+ "webhooks": {
+  "secret": "sekret-testowy",
+  "deliveryId": "3f0c0000-0000-4000-8000-000000000001",
+  "cases": [
+   {
+    "name": "poprawna dostawa",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935"
+    },
+    "now": 1793956510,
+    "error": null
+   },
+   {
+    "name": "nagłówki małymi literami",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "x-beautycrm-delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "x-beautycrm-timestamp": "2026-11-06T09:15:00.000Z",
+     "x-beautycrm-signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935"
+    },
+    "now": 1793956510,
+    "error": null
+   },
+   {
+    "name": "zmieniony bajt treści",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w2\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935"
+    },
+    "now": 1793956510,
+    "error": "webhook_signature_invalid"
+   },
+   {
+    "name": "podmieniona dostawa",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "inna",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935"
+    },
+    "now": 1793956510,
+    "error": "webhook_signature_invalid"
+   },
+   {
+    "name": "stara dostawa",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935"
+    },
+    "now": 1793956801,
+    "error": "webhook_timestamp_expired"
+   },
+   {
+    "name": "brak podpisu",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z"
+    },
+    "now": 1793956510,
+    "error": "webhook_headers_invalid"
+   },
+   {
+    "name": "podpis w złym formacie",
+    "body": "{\"id\":\"e1\",\"type\":\"appointment.created\",\"version\":\"v1\",\"timestamp\":\"2026-11-06T09:15:00.000Z\",\"tenant_id\":\"t\",\"actor\":{\"id\":\"a\",\"type\":\"user\"},\"data\":{\"appointment_id\":\"w1\",\"note\":\"Zażółć\"}}",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=b82a95da41505b04e4116a0146d530ecf5d637eee3b51507231acba1bfe14935\n"
+    },
+    "now": 1793956510,
+    "error": "webhook_headers_invalid"
+   },
+   {
+    "name": "treść nie jest zdarzeniem",
+    "body": "nie-json",
+    "headers": {
+     "X-BeautyCRM-Delivery": "3f0c0000-0000-4000-8000-000000000001",
+     "X-BeautyCRM-Timestamp": "2026-11-06T09:15:00.000Z",
+     "X-BeautyCRM-Signature": "sha256=75b1bee58a2be8c75a2adb9ed490bbf04ece5880ab06a0eb145e07f5d7d8a4ff"
+    },
+    "now": 1793956510,
+    "error": "webhook_payload_invalid"
+   }
+  ]
+ }
+}

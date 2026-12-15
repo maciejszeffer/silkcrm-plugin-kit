@@ -1,0 +1,24 @@
+{
+  "name": "silkcrm-plugin-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Zestaw do budowy wtyczek i integracji z SilkCRM przez publiczne API.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "simulator": "node simulator/server.ts",
+    "new-plugin": "node tools/new-plugin.ts",
+    "check": "node tools/check.ts",
+    "generate": "node tools/generate.ts",
+    "sync-spec": "node tools/sync-spec.ts",
+    "leak-scan": "node tools/leak-scan.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node tools/generate.ts --check && node --test \"tests/**/*.test.ts\"",
+    "test:docker": "docker build -q -t silkcrm-kit-test - < tests/Dockerfile && docker run --rm -e CI=1 -v \"$PWD:/kit:ro\" silkcrm-kit-test npm test"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

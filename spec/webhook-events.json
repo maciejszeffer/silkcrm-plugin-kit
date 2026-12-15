@@ -1,0 +1,20 @@
+{
+  "description": "Zdarzenia webhooków ze strony https://silkcrm.net/api (rozdział Webhooki). Pole data może z czasem dostać nowe pola: ignoruj nieznane.",
+  "headers": {
+    "delivery": "X-BeautyCRM-Delivery",
+    "event": "X-BeautyCRM-Event",
+    "signature": "X-BeautyCRM-Signature",
+    "timestamp": "X-BeautyCRM-Timestamp"
+  },
+  "events": [
+    { "type": "appointment.created", "description": "Nowa wizyta została utworzona.", "fields": ["appointment_id", "location_id", "source"] },
+    { "type": "appointment.updated", "description": "Wizyta została zmieniona.", "fields": ["appointment_id", "start", "end", "specialist_id", "estimated_price"] },
+    { "type": "appointment.cancelled", "description": "Wizyta została anulowana.", "fields": ["appointment_id", "previous_status", "cancellation_reason", "note", "cancellation_penalty_amount"] },
+    { "type": "appointment.completed", "description": "Wizyta została ukończona.", "fields": ["appointment_id", "previous_status", "note"] },
+    { "type": "client.created", "description": "Nowa klientka została dodana.", "fields": ["client_id"] },
+    { "type": "client.updated", "description": "Karta klientki została zmieniona.", "fields": ["client_id", "changes", "lifecycle_stage", "lead_status"] },
+    { "type": "payment.completed", "description": "Płatność za wizytę została rozliczona.", "fields": ["appointment_id", "receipt_id", "subtotal", "total", "payment_id", "amount", "method"] },
+    { "type": "review.received", "description": "Przyszła opinia po wizycie.", "fields": ["review_id", "rating", "appointment_id", "client_id", "source"] },
+    { "type": "lead.created", "description": "Powstał nowy lead sprzedażowy.", "fields": ["lead_id", "source", "assigned_to", "location_id"] }
+  ]
+}

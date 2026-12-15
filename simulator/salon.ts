@@ -1,0 +1,257 @@
+/**
+ * Stan udawanego salonu. Startuje z przykładów w `spec/openapi.json` i trzyma wszystko w pamięci.
+ * To NIE są reguły prawdziwego salonu: brak tu grafików, kolizji, czarnej listy i limitów planu.
+ */
+import { randomUUID } from "node:crypto";
+import type { OpenApi, Operation } from "../tools/spec.ts";
+
+type Json = Record<string, unknown>;
+
+export class SimError extends Error {
+  readonly code: string;
+  readonly details: Json | undefined;
+  constructor(code: string, details?: Json) {
+    super(code);
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const VOUCHER_MIN = 5_000;
+const VOUCHER_MAX = 50_000;
+
+function example(operation: Operation): Json {
+  const media = Object.entries(operation.raw.responses).find(([status]) => status.startsWith("2"))?.[1].content?.["application/json"];
+  const examples = media?.examples ?? {};
+  const value = (examples[operation.id] ?? Object.values(examples)[0])?.value;
+  return structuredClone(value) as Json;
+}
+
+const exactlyOne = (body: Json, fields: string[]) => {
+  if (fields.filter((field) => body[field] !== undefined).length !== 1) {
+    throw new SimError("invalid_request", { issues: [`podaj dokładnie jedno z: ${fields.join(", ")}`] });
+  }
+};
+
+type Fund = { kind: "vouchers" | "passes"; shop: string; line: string | null; data: Json };
+
+export class Salon {
+  readonly #spec: OpenApi;
+  readonly #operations: Map<string, Operation>;
+  #clients = new Map<string, string>();
+  #funds: Fund[] = [];
+  #appointments = new Map<string, Json>();
+
+  constructor(spec: OpenApi, operations: Operation[]) {
+    this.#spec = spec;
+    this.#operations = new Map(operations.map((operation) => [operation.id, operation]));
+  }
+
+  /** Wykonuje operację. Dla próby stan wraca do punktu wyjścia, a nowe obiekty mają `id: null`. */
+  run(operation: Operation, path: Record<string, string>, query: URLSearchParams, body: Json, dryRun: boolean): Json {
+    const before = structuredClone({ clients: this.#clients, funds: this.#funds, appointments: this.#appointments });
+    const restore = () => {
+      this.#clients = before.clients;
+      this.#funds = before.funds;
+      this.#appointments = before.appointments;
+    };
+    try {
+      const result = this.#execute(operation, path, query, body);
+      if (!operation.write) return result;
+      if (dryRun) restore();
+      return { ...result, dry_run: dryRun };
+    } catch (error) {
+      restore();
+      throw error;
+    }
+  }
+
+  /** W próbie nowe obiekty nie mają jeszcze identyfikatora. */
+  static hideNewIds(operation: Operation, result: Json): Json {
+    if (operation.id === "resolveClient") return result.created ? { ...result, client_id: null } : result;
+    if (operation.id === "createVoucher" || operation.id === "createPass") {
+      return { ...result, id: null, created_at: null, ...(operation.id === "createPass" ? { expires_at: null } : {}) };
+    }
+    if (operation.id !== "createAppointment") return result;
+    return { ...result, id: null, items: (result.items as Json[]).map((item) => ({ ...item, id: null })), created_at: null, updated_at: null };
+  }
+
+  #example(id: string): Json {
+    const operation = this.#operations.get(id);
+    if (!operation) throw new Error(`Brak operacji ${id} w specyfikacji`);
+    return example(operation);
+  }
+
+  #execute(operation: Operation, path: Record<string, string>, query: URLSearchParams, body: Json): Json {
+    switch (operation.id) {
+      case "listServices":
+      case "listSpecialists":
+        this.#location(path.location_id);
+        return example(operation);
+      case "resolveClient":
+        return { dry_run: false, ...this.#resolveClient(body.client as Json) };
+      case "createVoucher":
+        return this.#createVoucher(body);
+      case "createPass":
+        return this.#createPass(body);
+      case "getVoucher":
+        return structuredClone(this.#fund("vouchers", path.id).data);
+      case "getPass":
+        return structuredClone(this.#fund("passes", path.id).data);
+      case "voidVoucher":
+        return this.#void("vouchers", path.id, body);
+      case "voidPass":
+        return this.#void("passes", path.id, body);
+      case "getOrder":
+        return this.#order(path.external_order_id ?? "", query.get("shop"));
+      case "createAppointment":
+        return this.#createAppointment(body);
+      case "updateAppointment":
+        return this.#updateAppointment(path.id ?? "", body);
+      default:
+        // Nowa operacja po `sync-spec` działa od razu: odpowiada przykładem ze specyfikacji.
+        return example(operation);
+    }
+  }
+
+  #location(id: unknown): void {
+    if (!(this.#example("listLocations").data as Json[]).some((location) => location.id === id)) throw new SimError("not_found");
+  }
+
+  #resolveClient(client: Json): { client_id: string; created: boolean } {
+    const identity = client.phone ? `tel:${String(client.phone).replace(/\D/g, "").slice(-9)}` : client.email ? `mail:${String(client.email).toLowerCase()}` : null;
+    if (!identity) throw new SimError("client_identity_required");
+    const known = this.#clients.get(identity);
+    if (known) return { client_id: known, created: false };
+    const id = randomUUID();
+    this.#clients.set(identity, id);
+    return { client_id: id, created: true };
+  }
+
+  #clientId(body: Json): string {
+    return body.client ? this.#resolveClient(body.client as Json).client_id : String(body.client_id);
+  }
+
+  #claimLine(kind: Fund["kind"], body: Json, data: Json): Json {
+    const shop = String(body.shop ?? "other");
+    const line = body.external_order_line_id === undefined ? null : String(body.external_order_line_id);
+    const existing = this.#funds.find((fund) => fund.shop === shop && fund.line === line && fund.data.external_order_id === data.external_order_id);
+    if (existing) throw new SimError("order_line_already_fulfilled", { existing_id: existing.data.id });
+    this.#funds.push({ kind, shop, line, data });
+    return structuredClone(data);
+  }
+
+  #createVoucher(body: Json): Json {
+    exactlyOne(body, ["client_id", "client", "recipient_phone"]);
+    const amount = Number(body.amount_cents);
+    if (amount < VOUCHER_MIN || amount > VOUCHER_MAX) throw new SimError("voucher_amount_out_of_range", { min_cents: VOUCHER_MIN, max_cents: VOUCHER_MAX });
+    if (Number(body.paid_cents) > amount) throw new SimError("payment_exceeds_value");
+    const purchaser = body.purchaser as Json | undefined;
+    const { dry_run: _ignored, ...template } = this.#example("createVoucher");
+    return this.#claimLine("vouchers", body, {
+      ...template,
+      id: randomUUID(),
+      amount_cents: amount,
+      balance_cents: amount,
+      paid_cents: body.paid_cents,
+      client_id: body.recipient_phone ? null : this.#clientId(body),
+      recipient_phone: body.recipient_phone ?? null,
+      purchaser_client_id: purchaser ? this.#clientId(purchaser) : null,
+      gift_message: body.gift_message ?? null,
+      external_order_id: String(body.external_order_id).trim(),
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  #createPass(body: Json): Json {
+    exactlyOne(body, ["client_id", "client"]);
+    const pass = (this.#example("listPassTemplates").data as Json[]).find((item) => item.id === body.template_id);
+    if (!pass) throw new SimError("pass_template_not_sellable");
+    if (Number(body.paid_cents) > Number(pass.price_cents)) throw new SimError("payment_exceeds_value");
+    const { dry_run: _ignored, ...template } = this.#example("createPass");
+    return this.#claimLine("passes", body, {
+      ...template,
+      id: randomUUID(),
+      paid_cents: body.paid_cents,
+      unit_value_cents: Math.floor(Number(body.paid_cents) / Number(pass.uses_total)),
+      client_id: this.#clientId(body),
+      external_order_id: String(body.external_order_id).trim(),
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  #fund(kind: Fund["kind"], id: string | undefined): Fund {
+    const fund = this.#funds.find((item) => item.kind === kind && item.data.id === id);
+    if (!fund) throw new SimError("not_found");
+    return fund;
+  }
+
+  #void(kind: Fund["kind"], id: string | undefined, body: Json): Json {
+    const fund = this.#fund(kind, id);
+    if (fund.shop !== String(body.shop ?? "other") || fund.data.external_order_id !== String(body.external_order_id).trim()) throw new SimError("not_found");
+    if (fund.data.status === "void") throw new SimError("fund_already_closed");
+    fund.data = { ...fund.data, status: "void", [kind === "vouchers" ? "balance_cents" : "uses_left"]: 0 };
+    return structuredClone(fund.data);
+  }
+
+  #order(orderId: string, shop: string | null): Json {
+    const found = this.#funds.filter((fund) => fund.data.external_order_id === orderId && (!shop || fund.shop === shop));
+    if (!found.length) throw new SimError("not_found");
+    const pick = (kind: Fund["kind"]) => found.filter((fund) => fund.kind === kind).map((fund) => structuredClone(fund.data));
+    return { external_order_id: orderId, shop: found[0]?.shop ?? null, vouchers: pick("vouchers"), passes: pick("passes") };
+  }
+
+  #createAppointment(body: Json): Json {
+    this.#location(body.location_id);
+    const services = this.#example("listServices").data as Json[];
+    let minutes = 0;
+    const items = (body.items as Json[]).map((item) => {
+      const service = services.find((candidate) => candidate.id === item.service_id);
+      if (!service) throw new SimError("not_found");
+      const option = item.variant as Json | undefined;
+      const variant = option ? (service.variants as Json[]).find((candidate) => candidate.key === option.option_id) : undefined;
+      if (option && !variant) throw new SimError("appointment_rejected", { reason: "variant_not_found" });
+      const price = Number(variant?.price_cents ?? service.price_cents ?? service.price_min_cents ?? 0);
+      minutes += Number(service.duration_minutes);
+      return { ...((this.#example("createAppointment").items as Json[])[0] as Json), id: randomUUID(), service_id: service.id, service_name: service.name, specialist_id: item.specialist_id ?? "8f1c0000-0000-4000-8000-000000000005", duration_minutes: service.duration_minutes, price_cents: price, final_price_cents: price };
+    });
+    const start = new Date(String(body.requested_start));
+    const now = new Date().toISOString();
+    const { dry_run: _ignored, ...template } = this.#example("createAppointment");
+    const appointment = {
+      ...template,
+      id: randomUUID(),
+      location_id: body.location_id,
+      client_id: body.client_id ?? null,
+      start: start.toISOString(),
+      end: new Date(start.getTime() + minutes * 60_000).toISOString(),
+      items,
+      total_cents: items.reduce((sum, item) => sum + item.final_price_cents, 0),
+      created_at: now,
+      updated_at: now,
+    };
+    this.#appointments.set(appointment.id, appointment);
+    return structuredClone(appointment);
+  }
+
+  #updateAppointment(id: string, body: Json): Json {
+    const current = this.#appointments.get(id);
+    if (!current) throw new SimError("not_found");
+    if (body.expected_updated_at !== current.updated_at) throw new SimError("appointment_changed");
+    const next = { ...current };
+    if (body.start) {
+      const length = Date.parse(String(current.end)) - Date.parse(String(current.start));
+      next.start = new Date(String(body.start)).toISOString();
+      next.end = new Date(Date.parse(String(next.start)) + length).toISOString();
+    }
+    if (body.notes !== undefined) next.notes = body.notes;
+    if (body.client_id !== undefined) next.client_id = body.client_id;
+    next.updated_at = new Date(Math.max(Date.now(), Date.parse(String(current.updated_at)) + 1)).toISOString();
+    this.#appointments.set(id, next);
+    return structuredClone(next);
+  }
+
+  get spec(): OpenApi {
+    return this.#spec;
+  }
+}

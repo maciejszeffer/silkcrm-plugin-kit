@@ -1,0 +1,9 @@
+node_modules/
+plugins/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+__pycache__/
+.DS_Store
