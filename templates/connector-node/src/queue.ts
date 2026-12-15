@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { SilkWebhookEvent } from "../silkcrm/index.ts";
 
 const MAX_ATTEMPTS = 5;
+/** Treść nieudanego zdarzenia może zawierać dane klientki, więc nie leży bez końca. */
+const FAILED_PAYLOAD_TTL_MS = 30 * 24 * 3_600_000;
 
 export class EventQueue {
   readonly #db: DatabaseSync;
@@ -25,6 +27,7 @@ export class EventQueue {
 
   /** Obsługuje zaległe zdarzenia. Po udanej obsłudze treść znika, zostaje sam identyfikator dostawy. */
   async process(handler: (event: SilkWebhookEvent, deliveryId: string) => Promise<void>, now = Date.now()): Promise<number> {
+    this.#db.prepare("UPDATE events SET payload = NULL WHERE status = 'failed' AND next_at < ?").run(now - FAILED_PAYLOAD_TTL_MS);
     const rows = this.#db.prepare("SELECT delivery_id, payload, attempts FROM events WHERE status = 'pending' AND next_at <= ? ORDER BY rowid LIMIT 50").all(now) as Array<{ delivery_id: string; payload: string; attempts: number }>;
     for (const row of rows) {
       try {
@@ -39,6 +42,11 @@ export class EventQueue {
       }
     }
     return rows.length;
+  }
+
+  /** Liczba zdarzeń, których treść nadal jest na dysku. */
+  storedPayloads(): number {
+    return Number((this.#db.prepare("SELECT count(*) AS n FROM events WHERE payload IS NOT NULL").get() as { n: number }).n);
   }
 
   count(status: "pending" | "done" | "failed"): number {

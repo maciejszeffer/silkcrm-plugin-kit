@@ -26,7 +26,8 @@ const event = verifyWebhook({ secret, rawBody, headers });
 - Po trzeciej nieudanej próbie Silk **wyłącza webhook** i zawiadamia salon. Nieudane dostawy nie wracają, więc obserwuj swój serwer.
 - Kolejność nie jest gwarantowana. „Zmieniono” może przyjść przed „utworzono”.
 - Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty.
-- W `data` są identyfikatory, a nie dane klientek. `data` może dostać nowe pola: ignoruj nieznane.
+- **`data` bywa danymi osobowymi.** `client.updated` w polu `changes` niesie starą i nową wartość, np. telefon, a `note` i `cancellation_reason` to tekst wpisany przez człowieka. Nie zapisuj `data` w logach i kasuj treść po obsłużeniu.
+- `data` może dostać nowe pola: ignoruj nieznane.
 
 ## Test bez Silka
 

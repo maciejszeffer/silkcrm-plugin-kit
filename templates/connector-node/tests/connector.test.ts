@@ -51,6 +51,10 @@ test("nieudana obsługa wraca, a po pięciu próbach zostaje do wyjaśnienia", a
     now += 3_600_000;
   }
   assert.equal(queue.count("failed"), 1);
+  await queue.process(async () => {}, now);
+  assert.equal(queue.storedPayloads(), 1);
+  await queue.process(async () => {}, now + 40 * 24 * 3_600_000);
+  assert.equal(queue.storedPayloads(), 0);
 });
 
 test("za duża treść = 413", async (t) => {
