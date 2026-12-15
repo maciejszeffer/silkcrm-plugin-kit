@@ -19,6 +19,8 @@ const KIT = fileURLToPath(new URL("..", import.meta.url));
 const CODE = new Set([".ts", ".mts", ".js", ".mjs", ".cjs", ".tsx", ".jsx", ".php", ".py", ".sh", ".rb", ".go", ".vue", ".html"]);
 /** Pliki uruchomieniowe: tam też da się po cichu włączyć prawdziwe zapisy. */
 const CONFIG = /\.(ya?ml|json|toml|ini|conf|service)$|(^|[\\/])(Dockerfile|Procfile|Makefile)[^\\/]*$/;
+/** Kopie publicznej specyfikacji. Tylko te pliki, nie cały katalog: w spec/ dałoby się inaczej schować kod. */
+const SPEC_FILES = new Set(["openapi.json", "signing-vector.json", "webhook-events.json"].map((name) => join("spec", name)));
 const SKIPPED_DIRS = new Set(["node_modules", "vendor", ".git", "__pycache__", "dist"]);
 const ALLOW = /silk-check-ok:\s*(\S.*)/;
 
@@ -75,9 +77,9 @@ export function inspectPlugin(directory: string): { findings: Finding[]; notes: 
     const lines = readFileSync(join(root, file), "utf8").split("\n");
     const inTests = /(^|[\\/])tests?[\\/]/.test(file);
     lines.forEach((line, index) => {
-      if (SECRET.test(line) && !file.startsWith(`spec${sep}`)) add("sekret-w-kodzie", file, index + 1, "Klucz albo sekret w pliku. Przenieś go do .env i odwołaj ten klucz w Silku.");
+      if (SECRET.test(line) && !SPEC_FILES.has(file)) add("sekret-w-kodzie", file, index + 1, "Klucz albo sekret w pliku. Przenieś go do .env i odwołaj ten klucz w Silku.");
       const code = CODE.has(extname(file));
-      if (vendored || file.startsWith(`spec${sep}`) || (!code && !CONFIG.test(file))) return;
+      if (vendored || SPEC_FILES.has(file) || (!code && !CONFIG.test(file))) return;
       // Liczy się wywołanie, nie import ani wzmianka w komentarzu.
       if (/(verifyWebhook|verify_webhook|Webhook::verify)\s*\(/.test(line) && !/^\s*(\/\/|#|\*|\/\*)/.test(line)) verifies = true;
       if (code && /x-beautycrm-|SILK_WEBHOOK_SECRET|webhooks?\/silk/i.test(line)) webhook ??= { file, line: index + 1 };

@@ -82,6 +82,13 @@ function assertSafeNames(spec: OpenApi): void {
     }
     for (const item of [schema.items, ...(schema.anyOf ?? []), ...(schema.oneOf ?? [])]) walk(item);
   };
+  const checkParameter = (parameter: Parameter): void => {
+    need(/^(path|query|header)$/, parameter.in, "miejsce parametru");
+    need(parameter.in === "header" ? /^[A-Za-z][A-Za-z0-9-]*$/ : /^[a-z_][a-z0-9_]*$/, parameter.name, "parametr");
+    walk(parameter.schema);
+  };
+  // Wspólne parametry generator bierze przez $ref, więc podlegają tej samej kontroli.
+  for (const parameter of Object.values(spec.components.parameters)) checkParameter(parameter);
   for (const [name, schema] of Object.entries(spec.components.schemas)) {
     need(/^[A-Z][A-Za-z0-9]*$/, name, "schemat");
     walk(schema);
@@ -94,8 +101,7 @@ function assertSafeNames(spec: OpenApi): void {
       need(/^[a-z]+:[a-z*]+$/, operation["x-required-scope"], "zakres");
       for (const parameter of operation.parameters ?? []) {
         if (parameter.$ref) need(/^#\/components\/parameters\/[A-Z][A-Za-z0-9]*$/, parameter.$ref, "$ref parametru");
-        else if (parameter.in !== "header") need(/^[a-z_][a-z0-9_]*$/, parameter.name, "parametr");
-        walk(parameter.schema);
+        else checkParameter(parameter);
       }
     }
   }

@@ -25,6 +25,7 @@ const violations: Array<{ rule: string; name: string; file: string; content: str
   { rule: "wlasne-wywolanie", name: "własny fetch do Silka", file: "src/a.ts", content: 'fetch("https://app.silkcrm.net/x");' },
   { rule: "wlasne-wywolanie", name: "trasa spoza publicznego API", file: "src/a.php", content: "$p = '/api/v1/cos';" },
   { rule: "wlasne-wywolanie", name: "komentarz nie wyłącza adresu API", file: "src/a.ts", content: 'fetch("https://app.silkcrm.net/x"); // silk-check-ok: prośba salonu' },
+  { rule: "wlasne-wywolanie", name: "kod schowany w spec/", file: "spec/pomoc.ts", content: 'fetch("https://app.silkcrm.net/x");' },
   { rule: "live-w-kodzie", name: "live w TypeScript", file: "src/a.ts", content: "new SilkClient({ live: true });" },
   { rule: "live-w-kodzie", name: "live w Pythonie", file: "a.py", content: "SilkClient(live=True)" },
   { rule: "live-w-kodzie", name: "stała SILK_LIVE w PHP", file: "a.php", content: "define('SILK_LIVE', true);" },

@@ -71,6 +71,10 @@ final class SilkCRM_Order_Sync
         if (!$order->is_paid() || !$order->get_date_paid()) {
             return;
         }
+        // Druga kontrola pobrania: datę płatności potrafi dopisać inna wtyczka albo import zamówień.
+        if ($order->get_payment_method() === 'cod' && !$order->has_status('completed')) {
+            return;
+        }
         if ($order->get_currency() !== 'PLN') {
             $order->add_order_note('SilkCRM: nic nie wydano, bo zamówienie nie jest w PLN.');
             return;

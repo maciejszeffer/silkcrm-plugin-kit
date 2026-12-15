@@ -39,6 +39,7 @@ test("wroga specyfikacja nie staje się kodem klientów", () => {
     (spec) => { spec.paths["/locations"].get.operationId = "a(){}; evil"; },
     (spec) => { spec.paths["/locations"].get["x-required-scope"] = 'read:*"""'; },
     (spec) => { spec.paths["/locations"].get.parameters.push({ name: 'x"],evil', in: "query", schema: {} }); },
+    (spec) => { spec.components.parameters.Zly = { name: "x'], evil(), ['", in: "query", schema: {} }; spec.paths["/locations"].get.parameters.push({ $ref: "#/components/parameters/Zly" }); },
     (spec) => { spec.components.schemas.Location.properties["a: 1 }; evil(); type B = {"] = {}; },
     (spec) => { spec.components.schemas["X = 1; evil(); type Y"] = {}; },
     (spec) => { spec.components.schemas.Location.properties.name.type = "evil"; },

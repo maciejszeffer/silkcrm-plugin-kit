@@ -69,11 +69,15 @@ final class WC_Order
     public bool $paid = true;
     public string $currency = 'PLN';
     public string $phone = '500100200';
+    public string $method = 'stripe';
+    public string $status = 'processing';
     public function __construct(private int $id, private array $items) { $GLOBALS['orders'][$id] = $this; }
     public function get_id(): int { return $this->id; }
     public function get_order_number(): string { return (string) $this->id; }
     public function is_paid(): bool { return true; }
     public function get_date_paid(): ?object { return $this->paid ? new stdClass() : null; }
+    public function get_payment_method(): string { return $this->method; }
+    public function has_status(string $status): bool { return $this->status === $status; }
     public function get_currency(): string { return $this->currency; }
     public function get_items(): array { return $this->items; }
     public function get_billing_phone(): string { return $this->phone; }
@@ -176,6 +180,14 @@ foreach (['woocommerce_order_status_processing' => 601, 'woocommerce_order_statu
     $hooks[$hook]($id);
 }
 same([['silkcrm_issue', [601, 1]], ['silkcrm_issue', [610, 1]], ['silkcrm_void', [601, 1]], ['silkcrm_void', [601, 1]], ['silkcrm_void', [601, 1]]], $queued, 'zadania w kolejce');
+
+$cod = new WC_Order(611, [111 => new WC_Order_Item_Product(VOUCHER, 1, 100.0, 100.0)]);
+$cod->method = 'cod';
+SilkCRM_Order_Sync::run_issue(611);
+same($nothing, $state(611), 'pobranie z datą płatności, ale w realizacji');
+$cod->status = 'completed';
+SilkCRM_Order_Sync::run_issue(611);
+same(1, count($state(611)['vouchers']), 'pobranie po zakończeniu zamówienia');
 
 // Każda zła pozycja zostawia notatkę, a dobra i tak zostaje wydana.
 $partly = new WC_Order(604, [
