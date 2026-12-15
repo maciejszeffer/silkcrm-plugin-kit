@@ -29,7 +29,7 @@ Dostęp przez API jest w planie Pro i wyższych. Klucz tworzy salon.
 
 - `clients/`: klient REST API w TypeScript, PHP i Pythonie. Ten sam zestaw testów dla wszystkich trzech.
 - `simulator/`: lokalny „Silk” do testów, bez klucza i bez sieci.
-- `templates/`: connector na webhookach, wtyczka WooCommerce, eksport danych.
+- `templates/`: connector na webhookach, wtyczka WooCommerce (vouchery i karnety), eksport danych.
 - `tools/check.ts`: kontrola wtyczki przed uruchomieniem na prawdziwym kluczu.
 - `AGENTS.md` i umiejętność `silkcrm-plugin`: zasady i przebieg pracy dla agenta.
 

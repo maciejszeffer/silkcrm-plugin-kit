@@ -93,6 +93,8 @@ export class Salon {
       case "listSpecialists":
         this.#location(path.location_id);
         return example(operation);
+      case "listPassTemplates":
+        return { ...example(operation), data: this.#passTemplates() };
       case "resolveClient":
         return { dry_run: false, ...this.#resolveClient(body.client as Json) };
       case "createVoucher":
@@ -121,6 +123,12 @@ export class Salon {
 
   #location(id: unknown): void {
     if (!(this.#example("listLocations").data as Json[]).some((location) => location.id === id)) throw new SimError("not_found");
+  }
+
+  /** Szablon z przykładu i drugi, którego salon nie sprzedaje poza kasą: wtyczka ma go pominąć. */
+  #passTemplates(): Json[] {
+    const templates = this.#example("listPassTemplates").data as Json[];
+    return [...templates, { ...templates[0], id: "8f1c0000-0000-4000-8000-0000000000ff", name: "Karnet tylko w salonie", sellable: false }];
   }
 
   #resolveClient(client: Json): { client_id: string; created: boolean } {
@@ -170,8 +178,8 @@ export class Salon {
 
   #createPass(body: Json): Json {
     exactlyOne(body, ["client_id", "client"]);
-    const pass = (this.#example("listPassTemplates").data as Json[]).find((item) => item.id === body.template_id);
-    if (!pass) throw new SimError("pass_template_not_sellable");
+    const pass = this.#passTemplates().find((item) => item.id === body.template_id);
+    if (!pass?.sellable) throw new SimError("pass_template_not_sellable");
     if (Number(body.paid_cents) > Number(pass.price_cents)) throw new SimError("payment_exceeds_value");
     const { dry_run: _ignored, ...template } = this.#example("createPass");
     return this.#claimLine("passes", body, {

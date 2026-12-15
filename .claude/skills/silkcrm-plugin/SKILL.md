@@ -24,7 +24,7 @@ Przeczytaj `description` wybranych operacji: są tam reguły, kody błędów i s
 | Potrzeba | Szablon |
 |---|---|
 | Reakcja na zdarzenia salonu, automatyzacja, most do innego systemu | `connector-node` |
-| Sklep WooCommerce: vouchery po zapłacie | `woocommerce-plugin` |
+| Sklep WooCommerce: vouchery i karnety po zapłacie | `woocommerce-plugin` |
 | Cykliczny odczyt, eksport, raport | `connector-python` |
 
 `npm run new-plugin -- <nazwa> --template <szablon>`, potem przeczytaj `README.md` nowej wtyczki. Inny język: weź klienta z `clients/` jako wzór i przejdź `docs/podpis.md` na wektorze testowym, zanim wyślesz cokolwiek.
@@ -33,7 +33,7 @@ Przeczytaj `description` wybranych operacji: są tam reguły, kody błędów i s
 
 Uruchom `npm run simulator` w tle. Wypisze gotowe klucze dla trzech ról: wybierz najwęższą.
 
-Sprawdź co najmniej: ścieżkę udaną, powtórzenie tej samej czynności (nic nie powstaje drugi raz), odmowę z API, brak sieci i, przy webhookach, zły podpis. Błąd wywołasz tak:
+Sprawdź co najmniej: ścieżkę udaną, powtórzenie tej samej czynności (nic nie powstaje drugi raz), odmowę z API, brak sieci, zwrot i, przy webhookach, zły podpis. Błąd wywołasz tak:
 
 ```sh
 curl -X POST http://127.0.0.1:4010/__sim/next-error -d '{"code":"rate_limited","times":1}'
@@ -47,7 +47,7 @@ Symulator nie zna reguł prawdziwego salonu (grafiki, kolizje, limity planu). Ni
 
 ## 6. Prawdziwy klucz, nadal próba
 
-Poprowadź użytkownika przez `docs/klucze-i-zakresy.md`. Klucz wpisuje sam do `.env`. Uruchom wtyczkę bez `SILK_LIVE` i pokaż, co by powstało: liczby, kwoty i kody, bez danych klientek. Kod `dry_run_not_honored` zatrzymuje pracę: próba mogła zapisać naprawdę.
+Poprowadź użytkownika przez `docs/klucze-i-zakresy.md`. Klucz wpisuje sam do `.env`, a w WordPressie do `wp-config.php`. Uruchom wtyczkę bez `SILK_LIVE` i pokaż, co by powstało: liczby, kwoty i kody, bez danych klientek. Kod `dry_run_not_honored` zatrzymuje pracę: próba mogła zapisać naprawdę.
 
 ## 7. Oddanie
 

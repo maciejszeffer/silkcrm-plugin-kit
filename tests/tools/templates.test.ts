@@ -38,7 +38,7 @@ for (const live of ["", "1"]) {
   test(`woocommerce-plugin: ${live ? "prawdziwy zapis" : "próba"} na symulatorze`, unless(hasPhp, "brak PHP, uruchom npm run test:docker"), async (t) => {
     const simulator = await startSimulator();
     t.after(() => simulator.close());
-    const { code, output } = await run("php", ["tests/test-voucher-sync.php"], { SILK_API_URL: simulator.url, TEST_LIVE: live }, fresh("woocommerce-plugin"));
+    const { code, output } = await run("php", ["tests/test-order-sync.php"], { SILK_API_URL: simulator.url, TEST_LIVE: live }, fresh("woocommerce-plugin"));
     assert.equal(code, 0, output);
   });
 }
