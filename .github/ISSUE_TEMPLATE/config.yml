@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Luka bezpieczeństwa
+    url: https://github.com/SilkCRM/silkcrm-plugin-kit/security/advisories/new
+    about: Zgłoś prywatnie, nie przez Issues.
+  - name: Pytanie o API albo konto salonu
+    url: https://silkcrm.net/api
+    about: Dokumentacja API i kontakt.

@@ -159,8 +159,10 @@ export async function startSimulator(port = 0): Promise<Simulator> {
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const rawBody = await readBody(request);
     try {
-      // Strona otwarta w przeglądarce nie może sterować symulatorem przez podstawioną domenę.
-      if (!LOOPBACK.test(request.headers.host ?? "")) throw new SimError("not_found");
+      // Strona otwarta w przeglądarce nie może sterować symulatorem: ani przez podstawioną domenę
+      // (Host), ani ślepym POST-em z innej strony (Origin, Sec-Fetch-Site).
+      const fromBrowser = request.headers.origin !== undefined || request.headers["sec-fetch-site"] !== undefined;
+      if (fromBrowser || !LOOPBACK.test(request.headers.host ?? "")) throw new SimError("not_found");
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname === `${PREFIX}/openapi.json`) return reply(response, 200, spec as unknown as Json);
       if (url.pathname.startsWith(`${PREFIX}/`)) {
@@ -174,7 +176,7 @@ export async function startSimulator(port = 0): Promise<Simulator> {
         if (url.pathname === "/__sim/webhook") return reply(response, 200, await sendWebhook(input));
         if (url.pathname === "/__sim/next-error") {
           if (!errorCatalog.has(String(input.code))) throw new SimError("invalid_request", { issues: ["nieznany kod błędu"] });
-          for (let i = 0; i < Number(input.times ?? 1); i += 1) forced.push(String(input.code));
+          for (let i = 0; i < Math.min(20, Number(input.times ?? 1)); i += 1) forced.push(String(input.code));
           return reply(response, 200, { queued: forced.length });
         }
       }

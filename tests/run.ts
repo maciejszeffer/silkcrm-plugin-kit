@@ -9,9 +9,9 @@ export const hasPython = works("python3", ["--version"]);
 export const hasPhp = works("php", ["-r", "exit(extension_loaded('curl') ? 0 : 1);"]);
 
 /** Symulator żyje w tym samym procesie, więc podproces nie może go blokować. */
-export function run(command: string, args: string[], env: Record<string, string> = {}): Promise<{ code: number | null; output: string }> {
+export function run(command: string, args: string[], env: Record<string, string | undefined> = {}, cwd = ROOT): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd: ROOT, env: { ...process.env, ...env } });
+    const child = spawn(command, args, { cwd, env: { ...process.env, ...env } });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));

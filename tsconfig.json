@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["clients/typescript", "simulator", "tools", "tests", "templates"]
+  "include": ["clients/typescript", "simulator", "tools", "tests"]
 }

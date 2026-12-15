@@ -1,0 +1,17 @@
+title = "silkcrm-plugin-kit"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "silk-live-key"
+description = "Klucz API SilkCRM"
+regex = '''silk_live_[A-Za-z0-9_-]{16,}'''
+
+[[rules]]
+id = "silk-signing-secret"
+description = "Sekret podpisu SilkCRM"
+regex = '''silk_sig_[a-f0-9]{32,}'''
+
+[allowlist]
+description = "Publiczny wektor testowy podpisu z silkcrm.net/api"
+regexes = ['''silk_sig_894d6ac752404071b65ea7520ef27f3ad4318aebd0d57c36130988df43da0f16''']

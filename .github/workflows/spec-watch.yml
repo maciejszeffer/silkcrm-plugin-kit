@@ -1,0 +1,36 @@
+# Raz w tygodniu porównuje specyfikację w zestawie z publiczną. Bez sekretów i bez prawa zapisu do kodu:
+# przy różnicy zakłada zgłoszenie, a zmianę wprowadza człowiek poleceniem `npm run sync-spec`.
+name: Zgodność ze specyfikacją
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Porównaj
+        id: spec
+        run: npm run sync-spec -- --check
+      - name: Zgłoś różnicę
+        if: failure() && steps.spec.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Specyfikacja API różni się od zestawu"
+          if [ "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq length)" = "0" ]; then
+            gh issue create --title "$title" --body "Sprawdź przebieg: $RUN_URL. Jeśli specyfikacja się zmieniła, uruchom \`npm run sync-spec\`, potem testy, i otwórz PR."
+          fi

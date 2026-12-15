@@ -65,7 +65,7 @@ $fill = static function (mixed $value) use (&$fill, &$saved): mixed {
 };
 foreach ($cases['calls'] as $item) {
     if (isset($item['forceError'])) {
-        file_get_contents("{$url}/__sim/next-error", false, stream_context_create(['http' => ['method' => 'POST', 'content' => json_encode($item['forceError'])]]));
+        file_get_contents("{$url}/__sim/next-error", false, stream_context_create(['http' => ['method' => 'POST', 'header' => 'Content-Type: application/json', 'content' => json_encode($item['forceError'])]]));
     }
     $sleeps = 0;
     $role = $item['credentials'] ?? 'shop';
