@@ -18,7 +18,7 @@
     "test:docker": "docker build -q -t silkcrm-kit-test - < tests/Dockerfile && COPYFILE_DISABLE=1 tar --exclude=./.git --exclude=./plugins -cf - . | docker run --rm -i -e CI=1 silkcrm-kit-test sh -c 'tar -xf - && npm test'"
   },
   "devDependencies": {
-    "@types/node": "24.10.1",
+    "@types/node": "26.6.11",
     "typescript": "5.9.3"
   }
 }
