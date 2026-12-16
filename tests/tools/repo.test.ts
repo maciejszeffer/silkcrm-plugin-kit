@@ -62,6 +62,7 @@ test("wroga specyfikacja nie staje się kodem klientów", () => {
 
 test("lista webhooków zgadza się ze specyfikacją", () => {
   const { events } = JSON.parse(read("spec/webhook-events.json")) as { events: Array<{ type: string; fields: string[] }> };
+  assert.equal(Object.keys(loadSpec().webhooks ?? {}).length, events.length);
   assert.deepEqual(webhookDifferences(loadSpec(), events), []);
 
   const published = (entries: Record<string, string[]>) => ({

@@ -3149,6 +3149,1237 @@
       }
     }
   },
+  "webhooks": {
+    "appointment.created": {
+      "post": {
+        "summary": "Nowa wizyta została utworzona.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "appointment.created"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "appointment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "location_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "appointment_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "appointment.updated": {
+      "post": {
+        "summary": "Wizyta została zmieniona.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "appointment.updated"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "appointment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "start": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "end": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "specialist_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "estimated_price": {}
+                    },
+                    "required": [
+                      "appointment_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "appointment.cancelled": {
+      "post": {
+        "summary": "Wizyta została anulowana.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "appointment.cancelled"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "appointment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "previous_status": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "cancellation_reason": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "cancellation_penalty_amount": {}
+                    },
+                    "required": [
+                      "appointment_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "appointment.completed": {
+      "post": {
+        "summary": "Wizyta została ukończona.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "appointment.completed"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "appointment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "previous_status": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "note": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "appointment_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "client.created": {
+      "post": {
+        "summary": "Nowy klient został utworzony.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "client.created"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "client_id": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "client_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "client.updated": {
+      "post": {
+        "summary": "Profil klienta został zaktualizowany.",
+        "description": "`changes` zawiera starą i nową wartość pola, czyli dane osobowe. Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "client.updated"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "client_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "changes": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "lifecycle_stage": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "lead_status": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "client_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "payment.completed": {
+      "post": {
+        "summary": "Płatność za wizytę została rozliczona.",
+        "description": "Przychodzi osobno przy wystawieniu paragonu (`receipt_id`, `subtotal`, `total`) i przy każdej wpłacie (`payment_id`, `amount`, `method`). Wpłaty licz tylko z `amount`. Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "payment.completed"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "appointment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "receipt_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "subtotal": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "total": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "payment_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "amount": {},
+                      "method": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "appointment_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "review.received": {
+      "post": {
+        "summary": "Otrzymano opinię klienta po wizycie.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "review.received"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "review_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "rating": {
+                        "type": "number",
+                        "minimum": 1,
+                        "maximum": 5
+                      },
+                      "appointment_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "client_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "source": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "review_id",
+                      "rating"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    },
+    "lead.created": {
+      "post": {
+        "summary": "Utworzono nowy lead sprzedażowy.",
+        "description": "Kwoty to napisy w złotych, np. `199.00`, inaczej niż grosze w REST API. Podpis: `X-BeautyCRM-Signature: sha256=` i heks HMAC-SHA256 sekretem webhooka z tekstu `{X-BeautyCRM-Timestamp}.{X-BeautyCRM-Delivery}.{surowa treść}`. Pole `data` może zawierać dane osobowe i z czasem dostać nowe pola: ignoruj nieznane.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-BeautyCRM-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-BeautyCRM-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "type",
+                  "version",
+                  "timestamp",
+                  "tenant_id",
+                  "actor",
+                  "data"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "lead.created"
+                  },
+                  "version": {
+                    "const": "v1"
+                  },
+                  "timestamp": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "tenant_id": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "user",
+                          "system"
+                        ]
+                      }
+                    }
+                  },
+                  "data": {
+                    "type": "object",
+                    "properties": {
+                      "lead_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "source": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "assigned_to": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "location_id": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "lead_id"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Przyjęte. Odpowiedz w ciągu 10 sekund, zdarzenie obsłuż później."
+          }
+        }
+      }
+    }
+  },
   "components": {
     "securitySchemes": {
       "apiKey": {
