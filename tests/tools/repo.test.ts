@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { startSimulator } from "../../simulator/server.ts";
-import { loadSpec, SPEC_URL } from "../../tools/spec.ts";
+import { loadSpec, SPEC_URL, webhookDifferences } from "../../tools/spec.ts";
 import { ROOT } from "../run.ts";
 
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
@@ -58,6 +58,24 @@ test("wroga specyfikacja nie staje się kodem klientów", () => {
   assert.equal(line("clients/python/silkcrm/operations.py").split('"""').length, 3);
   assert.equal(line("clients/typescript/operations.ts").split("*/").length, 2);
   assert.equal(line("clients/php/Operations.php").split("*/").length, 2);
+});
+
+test("lista webhooków zgadza się ze specyfikacją", () => {
+  const { events } = JSON.parse(read("spec/webhook-events.json")) as { events: Array<{ type: string; fields: string[] }> };
+  assert.deepEqual(webhookDifferences(loadSpec(), events), []);
+
+  const published = (entries: Record<string, string[]>) => ({
+    ...loadSpec(),
+    webhooks: Object.fromEntries(Object.entries(entries).map(([type, fields]) => [type, {
+      post: { requestBody: { content: { "application/json": { schema: { properties: { data: { properties: Object.fromEntries(fields.map((field) => [field, {}])) } } } } } } },
+    }])),
+  });
+  assert.deepEqual(webhookDifferences(published({ "a.b": ["x", "nowe"], "c.d": [] }), [{ type: "a.b", fields: ["x", "stare"] }, { type: "e.f", fields: [] }]), [
+    "a.b.nowe: brak pola w webhook-events.json",
+    "a.b.stare: pola nie ma w specyfikacji",
+    "c.d: brak zdarzenia w webhook-events.json",
+    "e.f: zdarzenia nie ma w specyfikacji",
+  ]);
 });
 
 test("zerwane połączenie i zła ścieżka nie zatrzymują symulatora", async (t) => {

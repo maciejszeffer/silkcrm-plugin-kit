@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { listOperations, loadSpec, SPEC_URL } from "./spec.ts";
+import { listOperations, loadSpec, SPEC_URL, webhookDifferences } from "./spec.ts";
 
 const SOURCE = "https://app.silkcrm.net/api/rest/v1/openapi.json";
 
@@ -14,6 +14,13 @@ if (!response.ok) throw new Error(`${SOURCE}: HTTP ${response.status}`);
 const spec = loadSpec(await response.text());
 const operations = listOperations(spec);
 if (!operations.length || spec.servers[0]?.url !== "https://app.silkcrm.net/api/rest/v1") throw new Error("Pobrany dokument nie wygląda na specyfikację SilkCRM.");
+
+const events = JSON.parse(readFileSync(new URL("../spec/webhook-events.json", import.meta.url), "utf8")).events;
+const differences = webhookDifferences(spec, events);
+if (differences.length) {
+  console.error(`Webhooki w specyfikacji są inne niż w spec/webhook-events.json:\n- ${differences.join("\n- ")}`);
+  process.exitCode = 1;
+}
 
 const next = `${JSON.stringify(spec, null, 2)}\n`;
 const current = readFileSync(SPEC_URL, "utf8");

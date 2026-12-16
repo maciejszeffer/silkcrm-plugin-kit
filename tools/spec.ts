@@ -39,6 +39,8 @@ export type OpenApi = {
   servers: Array<{ url: string }>;
   paths: Record<string, Record<string, RawOperation>>;
   components: { schemas: Record<string, Schema>; parameters: Record<string, Parameter> };
+  /** Zdarzenia webhooków; starsze wydania specyfikacji ich nie opisują. */
+  webhooks?: Record<string, { post: { requestBody: { content: { "application/json": { schema: Schema } } } } }>;
 };
 
 export type Operation = {
@@ -105,6 +107,26 @@ function assertSafeNames(spec: OpenApi): void {
       }
     }
   }
+}
+
+/**
+ * Czym `spec/webhook-events.json` różni się od zdarzeń ze specyfikacji. Plik prowadzimy ręcznie
+ * (opisy, próbki, jednostki kwot), więc nowe zdarzenie albo pole trzeba do niego dopisać.
+ */
+export function webhookDifferences(spec: OpenApi, events: Array<{ type: string; fields: string[] }>): string[] {
+  if (!spec.webhooks) return [];
+  const differences: string[] = [];
+  const known = new Map(events.map((event) => [event.type, event.fields]));
+  for (const [type, { post }] of Object.entries(spec.webhooks)) {
+    const fields = known.get(type);
+    if (!fields) { differences.push(`${type}: brak zdarzenia w webhook-events.json`); continue; }
+    known.delete(type);
+    const published = Object.keys(post.requestBody.content["application/json"].schema.properties?.data?.properties ?? {});
+    for (const field of published) if (!fields.includes(field)) differences.push(`${type}.${field}: brak pola w webhook-events.json`);
+    for (const field of fields) if (!published.includes(field)) differences.push(`${type}.${field}: pola nie ma w specyfikacji`);
+  }
+  for (const type of known.keys()) differences.push(`${type}: zdarzenia nie ma w specyfikacji`);
+  return differences;
 }
 
 function refName(schema: Schema | undefined, where: string): string {
