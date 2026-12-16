@@ -24,11 +24,12 @@ Salon dostaje dwie wartości: klucz (`silk_live_…`) i sekret podpisu (`silk_si
 
 ## Klucze z zakresem wrażliwym
 
-„Zapis rezerwacji” jest zakresem wrażliwym:
+„Sklep internetowy” i „Zapis rezerwacji” to zakresy wrażliwe. W aplikacji stoją w sekcji „Uprawnienia REST API”. Klucz z takim zakresem:
 
-- tworzy go wyłącznie właściciel salonu, po potwierdzeniu hasłem;
-- działa najwyżej 90 dni, a właściciel dostaje mail 14 dni przed wygaśnięciem. Odpowiedzi niosą nagłówek `Silk-Key-Expires-At`: zaplanuj wymianę;
-- można go ograniczyć do wybranych adresów IP i salonów. Jeśli Twój serwer ma stały adres, poproś o to ograniczenie.
+- tworzy wyłącznie właściciel salonu, po potwierdzeniu hasłem;
+- działa najwyżej 90 dni, a właściciel dostaje mail 14 dni przed wygaśnięciem. Odpowiedzi niosą nagłówek `Silk-Key-Expires-At`: zaplanuj wymianę, bo po tym terminie sklep przestanie wydawać vouchery i karnety;
+- przestaje zapisywać, gdy osoba, która go utworzyła, nie jest już właścicielem salonu (`key_owner_not_authorized`);
+- można ograniczyć do wybranych adresów IP, a klucz z samym zakresem rezerwacji także do wybranych salonów. Jeśli Twój serwer ma stały adres, poproś o to ograniczenie.
 
 ## Symulator
 

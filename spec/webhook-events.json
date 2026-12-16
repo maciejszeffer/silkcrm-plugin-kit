@@ -86,18 +86,14 @@
       "description": "Karta klientki została zmieniona.",
       "fields": [
         "client_id",
-        "changes",
-        "lifecycle_stage",
-        "lead_status"
+        "changes"
       ],
-      "note": "changes zawiera starą i nową wartość pola, czyli dane osobowe.",
+      "note": "changes zawiera wyłącznie nazwy zmienionych pól, bez starych i nowych wartości.",
       "sample": {
         "client_id": "8f1c0000-0000-4000-8000-000000000004",
         "changes": [
           {
-            "field": "phone",
-            "old_value": "500 100 200",
-            "new_value": "500 100 201"
+            "field": "phone_e164"
           }
         ]
       }

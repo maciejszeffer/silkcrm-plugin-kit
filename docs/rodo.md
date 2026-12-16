@@ -10,7 +10,7 @@ Administratorem danych klientek jest salon. Budujesz wtyczkę na jego zlecenie. 
 ## W kodzie
 
 - **Przechowuj identyfikatory** (`client_id`, `appointment_id`), nie telefony i nazwiska.
-- **Logi bez danych.** Zapisuj `code`, `request_id` i identyfikatory. Nie zapisuj treści żądań do `/clients/resolve` ani pola `data` z webhooków: `client.updated` zawiera stare i nowe wartości, np. telefon.
+- **Logi bez danych.** Zapisuj `code`, `request_id` i identyfikatory. Nie zapisuj treści żądań do `/clients/resolve` ani pola `data` z webhooków: `note` to tekst wpisany przez człowieka i może zawierać dane osobowe.
 - **Testy i zrzuty ekranu** tylko na zmyślonych danych.
 - **Narzędzia AI.** Nie wklejaj agentowi danych prawdziwych klientek. Przykładową odpowiedź weź z symulatora.
 - **Kasowanie.** Zaplanuj usunięcie danych, gdy salon zakończy współpracę albo klientka tego zażąda.

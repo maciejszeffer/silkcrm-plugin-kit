@@ -28,7 +28,8 @@ const event = verifyWebhook({ secret, rawBody, headers });
 - **`payment.completed` przychodzi w dwóch sytuacjach:** przy wystawieniu paragonu (`receipt_id`, `subtotal`, `total`) i przy każdej wpłacie (`payment_id`, `amount`, `method`). Wpłaty licz z `amount`, po jednym razie na `payment_id`. Nie dodawaj do nich `total`.
 - Kolejność nie jest gwarantowana. „Zmieniono” może przyjść przed „utworzono”.
 - Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty.
-- **`data` bywa danymi osobowymi.** `client.updated` w polu `changes` niesie starą i nową wartość, np. telefon, a `note` i `cancellation_reason` to tekst wpisany przez człowieka. Nie zapisuj `data` w logach i kasuj treść po obsłużeniu.
+- **`client.updated` mówi, co się zmieniło, ale nie na co.** Pole `changes` zawiera same nazwy pól (`field`), bez starych i nowych wartości.
+- **`data` bywa danymi osobowymi.** `note` i `cancellation_reason` to tekst wpisany przez człowieka. Nie zapisuj `data` w logach i kasuj treść po obsłużeniu.
 - `data` może dostać nowe pola: ignoruj nieznane.
 
 ## Test bez Silka
