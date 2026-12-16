@@ -3,7 +3,7 @@
 Własna integracja z [SilkCRM](https://silkcrm.net), napisana z pomocą Codexa albo Claude Code. Pobierasz to repozytorium, mówisz agentowi, czego potrzebujesz, a zestaw daje mu klienta API, symulator i zasady, które chronią przed kosztowną pomyłką.
 
 ```sh
-git clone https://github.com/SilkCRM/silkcrm-plugin-kit.git
+git clone https://github.com/maciejszeffer/silkcrm-plugin-kit.git
 cd silkcrm-plugin-kit
 claude     # albo: codex
 ```
