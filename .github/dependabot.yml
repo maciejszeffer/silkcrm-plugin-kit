@@ -8,3 +8,8 @@ updates:
     directory: /
     schedule: { interval: monthly }
     cooldown: { default-days: 7 }
+    ignore:
+      # Typy mają odpowiadać najstarszej obsługiwanej wersji Node (engines: 22).
+      # Nowsze przepuściłyby funkcje, których Node 22 nie ma.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
