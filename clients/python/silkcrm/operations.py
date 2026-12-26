@@ -13,8 +13,11 @@ OPERATIONS: dict = {
     "listSpecialists": {"method": "GET", "path": "/locations/{location_id}/specialists", "write": False, "query": ("limit", "cursor",)},
     "listPassTemplates": {"method": "GET", "path": "/pass-templates", "write": False, "query": ("limit", "cursor",)},
     "resolveClient": {"method": "POST", "path": "/clients/resolve", "write": True, "query": ()},
-    "createAppointment": {"method": "POST", "path": "/appointments", "write": True, "query": ()},
+    "listCalendar": {"method": "GET", "path": "/locations/{location_id}/calendar", "write": False, "query": ("limit", "cursor", "from", "to",)},
+    "listAvailability": {"method": "GET", "path": "/locations/{location_id}/availability", "write": False, "query": ("service_id", "date", "specialist_id",)},
+    "getAppointment": {"method": "GET", "path": "/appointments/{id}", "write": False, "query": ()},
     "updateAppointment": {"method": "PATCH", "path": "/appointments/{id}", "write": True, "query": ()},
+    "createAppointment": {"method": "POST", "path": "/appointments", "write": True, "query": ()},
     "createVoucher": {"method": "POST", "path": "/vouchers", "write": True, "query": ()},
     "getVoucher": {"method": "GET", "path": "/vouchers/{id}", "write": False, "query": ()},
     "voidVoucher": {"method": "POST", "path": "/vouchers/{id}/void", "write": True, "query": ()},
@@ -50,13 +53,25 @@ class Operations:
         """Znajdź albo załóż kartę klientki. POST /clients/resolve, zakres `write:commerce`."""
         return self._call("resolveClient", {}, body=body, idempotency_key=idempotency_key)
 
-    def create_appointment(self, body: dict, *, idempotency_key: str) -> "SilkResult":
-        """Zapisz wizytę. POST /appointments, zakres `write:appointments`."""
-        return self._call("createAppointment", {}, body=body, idempotency_key=idempotency_key)
+    def list_calendar(self, location_id: str, **query: Any) -> "SilkResult":
+        """Wizyty salonu w oknie dat. GET /locations/{location_id}/calendar, zakres `read:appointments`."""
+        return self._call("listCalendar", {"location_id": location_id}, query=query)
+
+    def list_availability(self, location_id: str, **query: Any) -> "SilkResult":
+        """Wolne terminy usługi. GET /locations/{location_id}/availability, zakres `read:appointments`."""
+        return self._call("listAvailability", {"location_id": location_id}, query=query)
+
+    def get_appointment(self, id: str) -> "SilkResult":
+        """Szczegóły wizyty. GET /appointments/{id}, zakres `read:appointments`."""
+        return self._call("getAppointment", {"id": id})
 
     def update_appointment(self, id: str, body: dict, *, idempotency_key: str) -> "SilkResult":
         """Zmień wizytę. PATCH /appointments/{id}, zakres `write:appointments`."""
         return self._call("updateAppointment", {"id": id}, body=body, idempotency_key=idempotency_key)
+
+    def create_appointment(self, body: dict, *, idempotency_key: str) -> "SilkResult":
+        """Zapisz wizytę. POST /appointments, zakres `write:appointments`."""
+        return self._call("createAppointment", {}, body=body, idempotency_key=idempotency_key)
 
     def create_voucher(self, body: dict, *, idempotency_key: str) -> "SilkResult":
         """Wydaj voucher kwotowy. POST /vouchers, zakres `write:commerce`."""

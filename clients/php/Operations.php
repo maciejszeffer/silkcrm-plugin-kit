@@ -13,8 +13,11 @@ trait Operations
         'listSpecialists' => ['method' => 'GET', 'path' => '/locations/{location_id}/specialists', 'write' => false, 'query' => ['limit', 'cursor']],
         'listPassTemplates' => ['method' => 'GET', 'path' => '/pass-templates', 'write' => false, 'query' => ['limit', 'cursor']],
         'resolveClient' => ['method' => 'POST', 'path' => '/clients/resolve', 'write' => true, 'query' => []],
-        'createAppointment' => ['method' => 'POST', 'path' => '/appointments', 'write' => true, 'query' => []],
+        'listCalendar' => ['method' => 'GET', 'path' => '/locations/{location_id}/calendar', 'write' => false, 'query' => ['limit', 'cursor', 'from', 'to']],
+        'listAvailability' => ['method' => 'GET', 'path' => '/locations/{location_id}/availability', 'write' => false, 'query' => ['service_id', 'date', 'specialist_id']],
+        'getAppointment' => ['method' => 'GET', 'path' => '/appointments/{id}', 'write' => false, 'query' => []],
         'updateAppointment' => ['method' => 'PATCH', 'path' => '/appointments/{id}', 'write' => true, 'query' => []],
+        'createAppointment' => ['method' => 'POST', 'path' => '/appointments', 'write' => true, 'query' => []],
         'createVoucher' => ['method' => 'POST', 'path' => '/vouchers', 'write' => true, 'query' => []],
         'getVoucher' => ['method' => 'GET', 'path' => '/vouchers/{id}', 'write' => false, 'query' => []],
         'voidVoucher' => ['method' => 'POST', 'path' => '/vouchers/{id}/void', 'write' => true, 'query' => []],
@@ -56,16 +59,34 @@ trait Operations
         return $this->call('resolveClient', [], $body, [], $idempotencyKey);
     }
 
-    /** Zapisz wizytę. POST /appointments, zakres `write:appointments`. */
-    public function createAppointment(array $body, string $idempotencyKey): SilkResult
+    /** Wizyty salonu w oknie dat. GET /locations/{location_id}/calendar, zakres `read:appointments`. */
+    public function listCalendar(string $locationId, array $query = []): SilkResult
     {
-        return $this->call('createAppointment', [], $body, [], $idempotencyKey);
+        return $this->call('listCalendar', ['location_id' => $locationId], null, $query);
+    }
+
+    /** Wolne terminy usługi. GET /locations/{location_id}/availability, zakres `read:appointments`. */
+    public function listAvailability(string $locationId, array $query = []): SilkResult
+    {
+        return $this->call('listAvailability', ['location_id' => $locationId], null, $query);
+    }
+
+    /** Szczegóły wizyty. GET /appointments/{id}, zakres `read:appointments`. */
+    public function getAppointment(string $id): SilkResult
+    {
+        return $this->call('getAppointment', ['id' => $id]);
     }
 
     /** Zmień wizytę. PATCH /appointments/{id}, zakres `write:appointments`. */
     public function updateAppointment(string $id, array $body, string $idempotencyKey): SilkResult
     {
         return $this->call('updateAppointment', ['id' => $id], $body, [], $idempotencyKey);
+    }
+
+    /** Zapisz wizytę. POST /appointments, zakres `write:appointments`. */
+    public function createAppointment(array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('createAppointment', [], $body, [], $idempotencyKey);
     }
 
     /** Wydaj voucher kwotowy. POST /vouchers, zakres `write:commerce`. */

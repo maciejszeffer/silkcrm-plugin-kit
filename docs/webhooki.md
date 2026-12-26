@@ -27,7 +27,7 @@ const event = verifyWebhook({ secret, rawBody, headers });
 - **Kwoty to napisy w złotych** (`"199.00"`), inaczej niż w REST API, gdzie są liczbami w groszach.
 - **`payment.completed` przychodzi w dwóch sytuacjach:** przy wystawieniu paragonu (`receipt_id`, `subtotal`, `total`) i przy każdej wpłacie (`payment_id`, `amount`, `method`). Wpłaty licz z `amount`, po jednym razie na `payment_id`. Nie dodawaj do nich `total`.
 - Kolejność nie jest gwarantowana. „Zmieniono” może przyjść przed „utworzono”.
-- Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty.
+- Z samych webhooków nie złożysz kalendarza: `appointment.created` nie niesie godziny wizyty. Godzinę i pozycje daje `getAppointment` albo `listCalendar`.
 - **`client.updated` mówi, co się zmieniło, ale nie na co.** Pole `changes` zawiera same nazwy pól (`field`), bez starych i nowych wartości.
 - **`data` bywa danymi osobowymi.** `note` i `cancellation_reason` to tekst wpisany przez człowieka. Nie zapisuj `data` w logach i kasuj treść po obsłużeniu.
 - `data` może dostać nowe pola: ignoruj nieznane.

@@ -24,8 +24,8 @@ type SimKey = { key: string; secret: string; scopes: string[]; note: string };
 /** Klucze zmyślone na potrzeby symulatora. Produkcja ich nie zna. */
 export const SIM_KEYS: readonly SimKey[] = [
   { key: "silk_sim_shop", secret: "silk_sim_sig_shop", scopes: ["read:*", "write:commerce"], note: "sklep: odczyt, vouchery, karnety" },
-  { key: "silk_sim_booking", secret: "silk_sim_sig_booking", scopes: ["read:*", "write:appointments"], note: "rezerwacje: odczyt i zapis wizyt" },
-  { key: "silk_sim_readonly", secret: "silk_sim_sig_readonly", scopes: ["read:*"], note: "tylko odczyt" },
+  { key: "silk_sim_booking", secret: "silk_sim_sig_booking", scopes: ["read:*", "read:appointments", "write:appointments"], note: "rezerwacje: kalendarz, wolne terminy, zapis wizyt" },
+  { key: "silk_sim_readonly", secret: "silk_sim_sig_readonly", scopes: ["read:*"], note: "tylko odczyt oferty i zamówień" },
 ];
 export const SIM_WEBHOOK_SECRET = "silk-sim-webhook-secret";
 
@@ -108,13 +108,21 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     if (!matched) throw new SimError("not_found", { hint: "Tej operacji nie ma w spec/openapi.json." });
     const { operation, params } = matched;
     const key = authenticate(request, rawBody);
-    const scopes = operation.id === "resolveClient" ? [operation.scope, "write:appointments"] : [operation.scope];
+    const scopes = [operation.scope, ...operation.alsoAllowedScopes];
     if (!scopes.some((scope) => key.scopes.includes(scope))) throw new SimError("insufficient_scope", { required_scope: operation.scope });
     const planned = forced.shift();
     if (planned) throw new SimError(planned, planned === "rate_limited" ? { retry_after: 1 } : undefined);
     if (rawBody.length > BODY_LIMIT) throw new SimError("invalid_request", { reason: "body_too_large" });
 
-    if (!operation.write) return { status: 200, body: salon.run(operation, params, url.searchParams, {}, false), headers: {} };
+    if (!operation.write) {
+      const issues = operation.queryParams.flatMap(({ name, required, schema }) => {
+        const value = url.searchParams.get(name);
+        if (value === null) return required ? [`${name}: parametr wymagany`] : [];
+        return validate(spec, schema, schema.type === "integer" ? Number(value) : value, name);
+      });
+      if (issues.length) throw new SimError("invalid_request", { issues });
+      return { status: 200, body: salon.run(operation, params, url.searchParams, {}, false), headers: {} };
+    }
 
     let body: Json;
     try {

@@ -10,7 +10,10 @@ Bierz najwęższy. Zakres potrzebny danej operacji stoi w `spec/openapi.json` w 
 |---|---|---|
 | Pokazuje ofertę, sprawdza stan zamówienia | Tylko odczyt | `read:*` |
 | Wydaje vouchery i karnety | Sklep internetowy (vouchery i karnety ze sklepu) | `write:commerce` |
+| Czyta kalendarz, wolne terminy i szczegóły wizyt | Odczyt rezerwacji | `read:appointments` |
 | Umawia i zmienia wizyty | Zapis rezerwacji | `write:appointments` |
+
+`read:*` nie otwiera kalendarza ani wizyt: to osobny zakres. Niektóre operacje otwiera też inny zakres, wymieniony w `x-also-allowed-scopes` (np. listę salonów klucz z `read:appointments`).
 
 Nie proś salonu o „Pełny dostęp”. Dotyczy narzędzi AI i nie otwiera operacji REST.
 
@@ -24,7 +27,7 @@ Salon dostaje dwie wartości: klucz (`silk_live_…`) i sekret podpisu (`silk_si
 
 ## Klucze z zakresem wrażliwym
 
-„Sklep internetowy” i „Zapis rezerwacji” to zakresy wrażliwe. W aplikacji stoją w sekcji „Uprawnienia REST API”. Klucz z takim zakresem:
+„Sklep internetowy”, „Odczyt rezerwacji” i „Zapis rezerwacji” to zakresy wrażliwe. W aplikacji stoją w sekcji „Uprawnienia REST API”. Klucz z takim zakresem:
 
 - tworzy wyłącznie właściciel salonu, po potwierdzeniu hasłem;
 - działa najwyżej 90 dni, a właściciel dostaje mail 14 dni przed wygaśnięciem. Odpowiedzi niosą nagłówek `Silk-Key-Expires-At`: zaplanuj wymianę, bo po tym terminie sklep przestanie wydawać vouchery i karnety;

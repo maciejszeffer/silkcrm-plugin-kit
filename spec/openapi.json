@@ -3,7 +3,7 @@
   "info": {
     "title": "SilkCRM REST API",
     "version": "1.1.0",
-    "description": "REST API SilkCRM dla sklepów internetowych salonów: odczyt oferty salonu oraz wydawanie voucherów kwotowych i karnetów sprzedanych w sklepie.\n\n## Uwierzytelnianie\n\nKażde zapytanie niesie klucz API salonu w nagłówku `Authorization: Bearer silk_live_…` oraz podpis (rozdział „Podpis żądań”). Inne sposoby logowania (np. OAuth) dostają 403 `api_key_required`. Odczyty wymagają zakresu `read:*`, zapisy sklepu - zakresu `write:commerce` (wrażliwy: nie wynika z `write:all`, klucz tworzy właściciel salonu po potwierdzeniu hasłem, ważność najwyżej 90 dni). Plan salonu musi obejmować dostęp przez API (inaczej 403 `feature_not_available_on_plan`). Klucze utworzone przed wersją 1.1 nie mają sekretu podpisu i nie działają w tym API: utwórz nowy klucz.\n\n## Podpis żądań\n\nKażde żądanie (poza `openapi.json`) jest podpisane sekretem podpisu `silk_sig_…`, który widzisz raz, razem z kluczem, w Ustawienia → Zaawansowane → Klucze API. Sekret nigdy nie podróżuje w żądaniu: wysyłasz tylko wynik podpisu. Obok klucza w `Authorization` wysyłasz trzy nagłówki:\n- `Silk-Timestamp` - czas uniksowy w sekundach; różnica względem serwera nie większa niż 300 s.\n- `Silk-Nonce` - 16-64 znaków `A-Z a-z 0-9 _ -`, jednorazowy dla klucza.\n- `Silk-Signature` - `v1=` i heks HMAC-SHA256 podpisywanego tekstu, liczonego sekretem podpisu.\n\nPodpisywany tekst to sześć wierszy rozdzielonych znakiem nowej linii `\\n`, bez znaku nowej linii na końcu: `v1`, wartość `Silk-Timestamp`, wartość `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie tak, jak jest w żądaniu (z kodowaniem, np. `%23`; ścieżka operacji z tego dokumentu, np. `/vouchers`, to nie to samo: podpisujesz `/api/rest/v1/vouchers`, inaczej 401 `signature_invalid`), oraz sha256 w heksie surowej treści żądania (dla pustej treści sha256 pustego napisu).\n\nTreść wysłana skompresowana (`Content-Encoding: gzip`) jest podpisywana po dekompresji. Nagłówek `Silk-Key-Expires-At` (czas wygaśnięcia klucza, ISO 8601) dostają odpowiedzi, które przeszły kontrolę klucza.\n\nPonowienie po utracie połączenia podpisujesz od nowa: nowy `Silk-Timestamp`, nowy `Silk-Nonce` i nowy podpis. W zapisach zostaje ten sam `Idempotency-Key`, więc ponowienie nie robi drugiego skutku. Powtórzony `Silk-Nonce` to 401 `signature_replayed`.\n\nKolejność kontroli, pierwsza porażka kończy: klucz (401 `unauthorized`), rodzaj logowania (403 `api_key_required`), podpis (401 `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`; 503 `signature_unavailable`), adres IP z listy klucza (403 `ip_not_allowed`), zakres (403 `insufficient_scope`), właściciel klucza (403 `key_owner_not_authorized`), plan (403 `feature_not_available_on_plan`).\n\nKlucz z zakresem wrażliwym albo zawężeniem (adresy IP, salony) działa wyłącznie pod `/api/rest/v1`. W MCP, narzędziach AI i moście Booksy taki klucz dostaje 403 `api_key_path_forbidden`.\n\n## Limity\n\nLimity liczą się wspólnie dla wszystkich tras jednego klucza API: odczyty 120 zapytań na minutę, zapisy 60 zapytań na minutę (osobne liczniki odczytów i zapisów). Niezależnie od klucza obowiązuje limit 300 zapytań na minutę z jednego adresu IP, odczyty i zapisy razem. Po przekroczeniu któregokolwiek: 429 `rate_limited` z `details.retry_after` (sekundy) i nagłówkiem `Retry-After`. Treść żądania ma najwyżej 64 KB; dłuższa daje 400 `invalid_request` z `details.reason = \"body_too_large\"`.\n\n## Błędy\n\nKażdy błąd ma ten sam kształt: `{ \"error\": { \"code\", \"message\", \"details\"?, \"request_id\" } }`. Rozgałęziaj się po `code` (lista w schemacie `Error`, pole `x-error-codes`), nie po treści `message` (po polsku, może się zmienić). `request_id` podaj przy zgłoszeniu. Obcy i nieistniejący zasób to ten sam 404 `not_found`.\n\n## Konwencje\n\nKwoty w groszach (`*_cents`, liczby całkowite) w złotówkach: API nie ma pola waluty, zamówienie w innej walucie przelicz przed wysłaniem. Czasy w ISO 8601. Identyfikatory to nieprzezroczyste napisy (UUID). Listy są stronicowane kursorem (`limit`, `cursor` → `next_cursor`, `null` = ostatnia strona).\n\n## Idempotencja\n\nKażdy zapis wymaga nagłówka `Idempotency-Key` (1-255 znaków `A-Z a-z 0-9 _ - : .`). Znak `#` z numeru zamówienia jest tu niedozwolony: pomiń go. Ponowienie z tym samym kluczem i tą samą treścią zwraca zapisaną odpowiedź z nagłówkiem `Idempotent-Replay: true` - bez drugiego skutku.\n- Klucze są osobne dla każdego klucza API: nowy klucz API to nowa przestrzeń kluczy idempotencji.\n- Porównywane są metoda, ścieżka i treść (bez query string). Ten sam klucz z inną treścią = 409 `idempotency_key_reused`. Ścieżka jest porównywana dosłownie, więc ten sam klucz z inaczej zapisaną ścieżką (ukośnik na końcu, inne kodowanie identyfikatora) też daje 409 `idempotency_key_reused`.\n- Zapamiętywane są wyłącznie odpowiedzi 2xx. Po błędzie ten sam klucz można ponowić z poprawioną treścią.\n- Równoległe żądanie z tym samym kluczem czeka na pierwsze i dostaje jego odpowiedź jako powtórkę.\n- Treść jest walidowana przed kontrolą klucza: zła treść daje 400 `invalid_request` nawet bez nagłówka.\n- Niezależnie od klucza pozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: 409 `order_line_already_fulfilled` z `details.existing_id`.\n\n## Próba bez skutków (dry-run)\n\nNagłówek `Silk-Dry-Run: 1` wykonuje zapis w całości i go wycofuje: odpowiedź ma `\"dry_run\": true`, nagłówek `Silk-Dry-Run: 1`, a obiekty, które dopiero by powstały, mają `id: null`. Brak nagłówka albo `0` = zwykły zapis; każda inna wartość = 400 `invalid_request`. Dry-run z kluczem idempotencji już użytym w prawdziwym zapisie zwraca zapisaną PRAWDZIWĄ odpowiedź (z `\"dry_run\": false`) oraz `Silk-Dry-Run: 1`.\n\n## Zamówienia sklepu\n\nKażdy zapis podaje `external_order_id` (1-100 znaków, przycinany ze spacji; podawaj numer widoczny dla klientki, bo po nim recepcja znajdzie voucher w kasie), opcjonalnie `external_order_line_id` i `shop` (`shopify`, `woocommerce`, `other` - domyślnie `other`). W ścieżce (`GET /orders/{external_order_id}`) znak `#` koduj jako `%23`. Unieważnić (zwrot) można wyłącznie obiekt utworzony przez API dla tego samego zamówienia (`external_order_id` + `shop`) - każdy inny przypadek to 404.\n\n## Klientki i zgody\n\nOdpowiedzi nie niosą danych osobowych - wyłącznie identyfikatory kart (wyjątek: `recipient_phone`, który podał sam sklep). Zgody marketingowe ze sklepu to wyłącznie nadanie. Wysyłaj `consents.sms` lub `consents.email` tylko wtedy, gdy klientka zaznaczyła w sklepie osobną zgodę na marketing w tym kanale, z datą jej udzielenia w `granted_at`: zakup ani akceptacja regulaminu nie są zgodą. Treść zgody ustala salon, a sklep przechowuje dowód jej udzielenia. Zgoda starsza niż ostatnie cofnięcie kanału jest pomijana, a zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty. Silk niczego nie wysyła klientce przy wydaniu vouchera ani karnetu.\n\n## VAT i fiskalizacja\n\nVoucher kwotowy: sprzedaż to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia paragonu fiskalnego, salon fiskalizuje przy realizacji. Karnet: sprzedaż fiskalizuje sklep; Silk nie wystawia paragonu przy sprzedaży ze sklepu."
+    "description": "REST API SilkCRM dla sklepów internetowych salonów: odczyt oferty salonu oraz wydawanie voucherów kwotowych i karnetów sprzedanych w sklepie.\n\n## Uwierzytelnianie\n\nKażde zapytanie niesie klucz API salonu w nagłówku `Authorization: Bearer silk_live_…` oraz podpis (rozdział „Podpis żądań”). Inne sposoby logowania (np. OAuth) dostają 403 `api_key_required`. Odczyty katalogu i sprzedaży wymagają zakresu `read:*`, odczyty rezerwacji - zakresu `read:appointments`, zapisy sklepu - zakresu `write:commerce` (wrażliwy: nie wynika z `write:all`, klucz tworzy właściciel salonu po potwierdzeniu hasłem, ważność najwyżej 90 dni). Plan salonu musi obejmować dostęp przez API (inaczej 403 `feature_not_available_on_plan`). Klucze utworzone przed wersją 1.1 nie mają sekretu podpisu i nie działają w tym API: utwórz nowy klucz.\n\n## Podpis żądań\n\nKażde żądanie (poza `openapi.json`) jest podpisane sekretem podpisu `silk_sig_…`, który widzisz raz, razem z kluczem, w Ustawienia → Zaawansowane → Klucze API. Sekret nigdy nie podróżuje w żądaniu: wysyłasz tylko wynik podpisu. Obok klucza w `Authorization` wysyłasz trzy nagłówki:\n- `Silk-Timestamp` - czas uniksowy w sekundach; różnica względem serwera nie większa niż 300 s.\n- `Silk-Nonce` - 16-64 znaków `A-Z a-z 0-9 _ -`, jednorazowy dla klucza.\n- `Silk-Signature` - `v1=` i heks HMAC-SHA256 podpisywanego tekstu, liczonego sekretem podpisu.\n\nPodpisywany tekst to sześć wierszy rozdzielonych znakiem nowej linii `\\n`, bez znaku nowej linii na końcu: `v1`, wartość `Silk-Timestamp`, wartość `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie tak, jak jest w żądaniu (z kodowaniem, np. `%23`; ścieżka operacji z tego dokumentu, np. `/vouchers`, to nie to samo: podpisujesz `/api/rest/v1/vouchers`, inaczej 401 `signature_invalid`), oraz sha256 w heksie surowej treści żądania (dla pustej treści sha256 pustego napisu).\n\nTreść wysłana skompresowana (`Content-Encoding: gzip`) jest podpisywana po dekompresji. Nagłówek `Silk-Key-Expires-At` (czas wygaśnięcia klucza, ISO 8601) dostają odpowiedzi, które przeszły kontrolę klucza.\n\nPonowienie po utracie połączenia podpisujesz od nowa: nowy `Silk-Timestamp`, nowy `Silk-Nonce` i nowy podpis. W zapisach zostaje ten sam `Idempotency-Key`, więc ponowienie nie robi drugiego skutku. Powtórzony `Silk-Nonce` to 401 `signature_replayed`.\n\nKolejność kontroli, pierwsza porażka kończy: klucz (401 `unauthorized`), rodzaj logowania (403 `api_key_required`), podpis (401 `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`; 503 `signature_unavailable`), adres IP z listy klucza (403 `ip_not_allowed`), zakres (403 `insufficient_scope`), właściciel klucza (403 `key_owner_not_authorized`), plan (403 `feature_not_available_on_plan`).\n\nKlucz z zakresem wrażliwym albo zawężeniem (adresy IP, salony) działa wyłącznie pod `/api/rest/v1`. W MCP, narzędziach AI i moście Booksy taki klucz dostaje 403 `api_key_path_forbidden`.\n\n## Limity\n\nLimity liczą się wspólnie dla wszystkich tras jednego klucza API: odczyty 120 zapytań na minutę, zapisy 60 zapytań na minutę (osobne liczniki odczytów i zapisów). Niezależnie od klucza obowiązuje limit 300 zapytań na minutę z jednego adresu IP, odczyty i zapisy razem. Wyszukiwanie klientki po telefonie albo e-mailu (`POST /clients/resolve` oraz pola `client` w `POST /vouchers` i `POST /passes`) ma dodatkowy limit 300 na godzinę na klucz, wliczając dry-run. Po przekroczeniu któregokolwiek: 429 `rate_limited` z `details.retry_after` (sekundy) i nagłówkiem `Retry-After`. Treść żądania ma najwyżej 64 KB; dłuższa daje 400 `invalid_request` z `details.reason = \"body_too_large\"`.\n\n## Błędy\n\nKażdy błąd ma ten sam kształt: `{ \"error\": { \"code\", \"message\", \"details\"?, \"request_id\" } }`. Rozgałęziaj się po `code` (lista w schemacie `Error`, pole `x-error-codes`), nie po treści `message` (po polsku, może się zmienić). `request_id` podaj przy zgłoszeniu. Obcy i nieistniejący zasób to ten sam 404 `not_found`.\n\n## Konwencje\n\nKwoty w groszach (`*_cents`, liczby całkowite) w złotówkach: API nie ma pola waluty, zamówienie w innej walucie przelicz przed wysłaniem. Czasy w ISO 8601. Identyfikatory to nieprzezroczyste napisy (UUID). Listy są stronicowane kursorem (`limit`, `cursor` → `next_cursor`, `null` = ostatnia strona).\n\n## Idempotencja\n\nKażdy zapis wymaga nagłówka `Idempotency-Key` (1-255 znaków `A-Z a-z 0-9 _ - : .`). Znak `#` z numeru zamówienia jest tu niedozwolony: pomiń go. Ponowienie z tym samym kluczem i tą samą treścią zwraca zapisaną odpowiedź z nagłówkiem `Idempotent-Replay: true` - bez drugiego skutku.\n- Klucze są osobne dla każdego klucza API: nowy klucz API to nowa przestrzeń kluczy idempotencji.\n- Porównywane są metoda, ścieżka i treść (bez query string). Ten sam klucz z inną treścią = 409 `idempotency_key_reused`. Ścieżka jest porównywana dosłownie, więc ten sam klucz z inaczej zapisaną ścieżką (ukośnik na końcu, inne kodowanie identyfikatora) też daje 409 `idempotency_key_reused`.\n- Zapamiętywane są wyłącznie odpowiedzi 2xx. Po błędzie ten sam klucz można ponowić z poprawioną treścią.\n- Równoległe żądanie z tym samym kluczem czeka na pierwsze i dostaje jego odpowiedź jako powtórkę.\n- Treść jest walidowana przed kontrolą klucza: zła treść daje 400 `invalid_request` nawet bez nagłówka.\n- Niezależnie od klucza pozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: 409 `order_line_already_fulfilled` z `details.existing_id`.\n\n## Próba bez skutków (dry-run)\n\nNagłówek `Silk-Dry-Run: 1` wykonuje zapis w całości i go wycofuje: odpowiedź ma `\"dry_run\": true`, nagłówek `Silk-Dry-Run: 1`, a obiekty, które dopiero by powstały, mają `id: null`. Brak nagłówka albo `0` = zwykły zapis; każda inna wartość = 400 `invalid_request`. Dry-run z kluczem idempotencji już użytym w prawdziwym zapisie zwraca zapisaną PRAWDZIWĄ odpowiedź (z `\"dry_run\": false`) oraz `Silk-Dry-Run: 1`.\n\n## Zamówienia sklepu\n\nKażdy zapis podaje `external_order_id` (1-100 znaków, przycinany ze spacji; podawaj numer widoczny dla klientki, bo po nim recepcja znajdzie voucher w kasie), opcjonalnie `external_order_line_id` i `shop` (`shopify`, `woocommerce`, `other` - domyślnie `other`). W ścieżce (`GET /orders/{external_order_id}`) znak `#` koduj jako `%23`. Unieważnić (zwrot) można wyłącznie obiekt utworzony przez API dla tego samego zamówienia (`external_order_id` + `shop`) - każdy inny przypadek to 404.\n\n## Klientki i zgody\n\nOdpowiedzi nie niosą danych osobowych - wyłącznie identyfikatory kart (wyjątek: `recipient_phone`, który podał sam sklep). Zgody marketingowe ze sklepu to wyłącznie nadanie. Wysyłaj `consents.sms` lub `consents.email` tylko wtedy, gdy klientka zaznaczyła w sklepie osobną zgodę na marketing w tym kanale, z datą jej udzielenia w `granted_at`: zakup ani akceptacja regulaminu nie są zgodą. Treść zgody ustala salon, a sklep przechowuje dowód jej udzielenia. Zgoda starsza niż ostatnie cofnięcie kanału jest pomijana, a zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty. Silk niczego nie wysyła klientce przy wydaniu vouchera ani karnetu.\n\n## VAT i fiskalizacja\n\nVoucher kwotowy: sprzedaż to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia paragonu fiskalnego, salon fiskalizuje przy realizacji. Karnet: sprzedaż fiskalizuje sklep; Silk nie wystawia paragonu przy sprzedaży ze sklepu."
   },
   "servers": [
     {
@@ -28,7 +28,7 @@
     },
     {
       "name": "Rezerwacje",
-      "description": "Zapis i zmiana wizyt według reguł panelu salonu. Zakres `write:appointments`, a kwoty `write:prices`."
+      "description": "Kalendarz, wolne terminy oraz zapis i zmiana wizyt według reguł panelu salonu. Odczyt: zakres `read:appointments`, zapis: `write:appointments`, a kwoty `write:prices`."
     },
     {
       "name": "Vouchery",
@@ -48,12 +48,17 @@
       "get": {
         "operationId": "listLocations",
         "summary": "Lista salonów",
-        "description": "Salony (lokalizacje) konta, posortowane po identyfikatorze. `accepts_online_bookings` mówi, czy salon przyjmuje rezerwacje online; katalog usług i specjalistek odpowiada także dla salonu, który ich nie przyjmuje.",
+        "description": "Salony (lokalizacje) konta, posortowane po identyfikatorze. `accepts_online_bookings` mówi, czy salon przyjmuje rezerwacje online; katalog usług i specjalistek odpowiada także dla salonu, który ich nie przyjmuje. Klucz ograniczony do wybranych salonów widzi tylko je.",
         "tags": [
           "Katalog"
         ],
         "x-silk-access": "read",
         "x-required-scope": "read:*",
+        "x-also-allowed-scopes": [
+          "read:appointments",
+          "read:services",
+          "read:schedules"
+        ],
         "x-rate-limit": {
           "requests": 120,
           "window": "1 minute"
@@ -475,6 +480,11 @@
         ],
         "x-silk-access": "read",
         "x-required-scope": "read:*",
+        "x-also-allowed-scopes": [
+          "read:appointments",
+          "read:services",
+          "read:schedules"
+        ],
         "x-rate-limit": {
           "requests": 120,
           "window": "1 minute"
@@ -856,7 +866,7 @@
       "post": {
         "operationId": "resolveClient",
         "summary": "Znajdź albo załóż kartę klientki",
-        "description": "Dopasowuje klientkę po telefonie (dowolny zapis, np. `500 100 200`, `+48 500-100-200`), a bez niego po e-mailu; brak dopasowania zakłada nową kartę. Odpowiedź niesie wyłącznie identyfikator karty, nigdy dane osobowe. Dane istniejącej karty nie są nadpisywane.\n\nZgody marketingowe ze sklepu: wyłącznie NADANIE (`granted: true` z chwilą udzielenia). Zgoda jest pomijana, gdy jest starsza niż ostatnie cofnięcie tego kanału przez klientkę; zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty.\n\nKarta nie jest wiązana z pozycją zamówienia - jedna klientka obsługuje wiele zamówień. W dry-runie nowa karta ma `client_id: null`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.\n\nTrasę otwiera też zakres `write:appointments`: integracja rezerwacji zakłada tu kartę, zanim zapisze wizytę.\n\nKlucz zawężony do salonów (`location_ids`) dostaje 403 `insufficient_scope` z `details.reason: \"location_restricted_key\"`: karta klientki i jej zgody obowiązują w całej sieci, więc tę trasę obsługuje tylko klucz bez zawężenia.",
+        "description": "Dopasowuje klientkę po telefonie (dowolny zapis, np. `500 100 200`, `+48 500-100-200`), a bez niego po e-mailu; brak dopasowania zakłada nową kartę. Odpowiedź niesie wyłącznie identyfikator karty, nigdy dane osobowe. Dane istniejącej karty nie są nadpisywane.\n\nZgody marketingowe ze sklepu: wyłącznie NADANIE (`granted: true` z chwilą udzielenia). Zgoda jest pomijana, gdy jest starsza niż ostatnie cofnięcie tego kanału przez klientkę; zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty.\n\nKarta nie jest wiązana z pozycją zamówienia - jedna klientka obsługuje wiele zamówień. W dry-runie nowa karta ma `client_id: null`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.\n\nTrasę otwiera też zakres `write:appointments`: integracja rezerwacji zakłada tu kartę, zanim zapisze wizytę.\n\nOdpowiedź zdradza, czy osoba jest w kartotece salonu, także w dry-runie, dlatego trasa ma osobny limit na klucz: 300 wyszukiwań na godzinę, wliczając dry-run. Limit jest wspólny z wyszukiwaniem karty po kontakcie (`client`, `purchaser.client`) w `POST /vouchers` i `POST /passes`. Przekroczenie to 429 `rate_limited` z nagłówkiem `Retry-After`. Synchronizuj klientki przy zamówieniu, nie skanem całej bazy sklepu.\n\nKlucz zawężony do salonów (`location_ids`) dostaje 403 `insufficient_scope` z `details.reason: \"location_restricted_key\"`: karta klientki i jej zgody obowiązują w całej sieci, więc tę trasę obsługuje tylko klucz bez zawężenia.",
         "tags": [
           "Klientki"
         ],
@@ -1016,6 +1026,889 @@
             "x-error-codes": [
               "client_identity_required",
               "client_limit_reached"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{location_id}/calendar": {
+      "get": {
+        "operationId": "listCalendar",
+        "summary": "Wizyty salonu w oknie dat",
+        "description": "Wizyty, które zaczynają się w dniach od `from` do `to` włącznie, posortowane po godzinie rozpoczęcia, razem z odwołanymi i nieobecnościami (patrz `status`). Wpis nie niesie notatek, cen ani danych osobowych klientki: szczegóły daje `GET /appointments/{id}`. Sprzedaż z kasy bez wizyty nie jest wpisem kalendarza. Zakres `read:appointments`.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:read",
+        "x-required-scope": "read:appointments",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "location_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Pierwszy dzień okna, `RRRR-MM-DD`, w strefie czasowej salonu.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Ostatni dzień okna włącznie, `RRRR-MM-DD`, w strefie czasowej salonu. Okno ma najwyżej 31 dni.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Wizyty salonu w oknie dat",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarList"
+                },
+                "examples": {
+                  "listCalendar": {
+                    "summary": "Wizyty jednego dnia",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000010",
+                          "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                          "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                          "status": "confirmed",
+                          "start": "2026-11-10T09:00:00.000Z",
+                          "end": "2026-11-10T10:00:00.000Z",
+                          "items": [
+                            {
+                              "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                              "service_name": "Manicure hybrydowy",
+                              "specialist_id": "8f1c0000-0000-4000-8000-000000000005"
+                            }
+                          ],
+                          "updated_at": "2026-11-03T10:15:00.000Z"
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{location_id}/availability": {
+      "get": {
+        "operationId": "listAvailability",
+        "summary": "Wolne terminy usługi",
+        "description": "Wolne terminy jednej usługi w jednym dniu, liczone jak dla recepcji: godziny otwarcia, grafik, wizyty i sprzęt, bez okien dostępności online i bez minimalnego wyprzedzenia. Usługa ukryta w rezerwacji online też ma terminy, ale specjalistka wyłączona z rezerwacji online ich tu nie ma. Pusta lista = brak wolnego terminu. Termin nie jest blokowany: między odczytem a `POST /appointments` może go zająć ktoś inny (409 `appointment_conflict`). Zakres `read:appointments`.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:read",
+        "x-required-scope": "read:appointments",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "location_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "service_id",
+            "in": "query",
+            "required": true,
+            "description": "Identyfikator usługi tego salonu. Obca, zarchiwizowana i nieistniejąca usługa = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "description": "Dzień, `RRRR-MM-DD`, w strefie czasowej salonu.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "specialist_id",
+            "in": "query",
+            "required": false,
+            "description": "Zawęża do jednej specjalistki. Bez parametru: jeden termin na godzinę rozpoczęcia, u pierwszej wolnej osoby.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Wolne terminy usługi",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Availability"
+                },
+                "examples": {
+                  "listAvailability": {
+                    "summary": "Wolne terminy usługi w jednym dniu",
+                    "value": {
+                      "data": [
+                        {
+                          "start": "2026-11-10T09:00:00.000Z",
+                          "end": "2026-11-10T10:00:00.000Z",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "specialist_name": "Kasia"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`.",
+            "x-error-codes": [
+              "invalid_request"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/appointments/{id}": {
+      "get": {
+        "operationId": "getAppointment",
+        "summary": "Szczegóły wizyty",
+        "description": "Wizyta z pozycjami, cenami w groszach, zadatkiem i notatką, w tym samym kształcie co odpowiedź zapisu. `updated_at` podaj jako `expected_updated_at` w `PATCH /appointments/{id}`. Bez danych osobowych klientki, tylko `client_id`. Zakres `read:appointments`.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:read",
+        "x-required-scope": "read:appointments",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Szczegóły wizyty",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Appointment"
+                },
+                "examples": {
+                  "getAppointment": {
+                    "summary": "Szczegóły wizyty po zmianie",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000010",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "status": "confirmed",
+                      "start": "2026-11-10T09:00:00.000Z",
+                      "end": "2026-11-10T10:00:00.000Z",
+                      "notes": "Klientka prosi o późniejszą godzinę",
+                      "items": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000011",
+                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                          "service_name": "Manicure hybrydowy",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "duration_minutes": 60,
+                          "variant": null,
+                          "price_cents": 12000,
+                          "discount": null,
+                          "final_price_cents": 12000
+                        }
+                      ],
+                      "total_cents": 12000,
+                      "deposit": {
+                        "required": false,
+                        "amount_cents": null,
+                        "status": null
+                      },
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "updated_at": "2026-11-03T10:15:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAppointment",
+        "summary": "Zmień wizytę",
+        "description": "Zmienia termin, klientkę, opis i pozycje wizyty według reguł panelu. `expected_updated_at` to `updated_at` z ostatniego odczytu: wizyta zmieniona w międzyczasie daje 409 `appointment_changed`. `items` zastępuje całą listę pozycji: pozycja bez `appointment_item_id` jest nowa, a pominięta zostaje usunięta. Przekazuj `specialist_id` także przy pozycji bez zmian: pominięta albo `null` to przydział jak przy „Dowolny pracownik”.\n\nKwoty wymagają zakresu `write:prices`. Bez niego `price`, `discount` (także `null`) i `price_reason` dają 403 `insufficient_scope` z `details.required_scope: \"write:prices\"`. Tak samo usunięcie, zamiana albo zmiana usługi lub wariantu pozycji, która ma rabat albo cenę inną niż w cenniku, bo każda z tych operacji zmienia kwotę. Pozycję w cenie z cennika można bez tego zakresu usunąć, zamienić i dodać: nowa cena pochodzi z cennika. Zmiana kwoty wymaga `price_reason` (3-300 znaków), inaczej 422 `appointment_rejected`.\n\n`price` w groszach. `discount`: `percent` to procent, `amount` to grosze. `write:prices` nie otwiera nadpisania kolizji: treść nie przyjmuje `manager_override`.\n\nWizyta zakończona pozwala zmienić tylko kwoty i opis, a rozliczona, odwołana i nieobecność tylko opis: inne zmiany dają 409 `appointment_conflict`. Zadatek nie jest przeliczany. Dry-run pokazuje stan po zmianie, a `id` pozycji, która dopiero by powstała, to `null`.\n\nWymaga zakresu `write:appointments` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji. `Silk-Dry-Run: 1` sprawdza te same reguły bez żadnego zapisu i bez skutków. Wizytę zapisuje serwis z własną transakcją, więc równoległe żądanie z tym samym kluczem nie czeka: dostaje 409 `idempotency_in_progress` i ponawia z tym samym kluczem.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:write",
+        "x-required-scope": "write:appointments",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAppointmentRequest"
+              },
+              "examples": {
+                "updateAppointment": {
+                  "summary": "Nowy termin i opis wizyty",
+                  "value": {
+                    "expected_updated_at": "2026-11-03T10:15:00.000Z",
+                    "start": "2026-11-10T09:00:00.000Z",
+                    "notes": "Klientka prosi o późniejszą godzinę"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Zmień wizytę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Appointment"
+                },
+                "examples": {
+                  "updateAppointment": {
+                    "summary": "Nowy termin i opis wizyty",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000010",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "status": "confirmed",
+                      "start": "2026-11-10T09:00:00.000Z",
+                      "end": "2026-11-10T10:00:00.000Z",
+                      "notes": "Klientka prosi o późniejszą godzinę",
+                      "items": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000011",
+                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                          "service_name": "Manicure hybrydowy",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "duration_minutes": 60,
+                          "variant": null,
+                          "price_cents": 12000,
+                          "discount": null,
+                          "final_price_cents": 12000
+                        }
+                      ],
+                      "total_cents": 12000,
+                      "deposit": {
+                        "required": false,
+                        "amount_cents": null,
+                        "status": null
+                      },
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "updated_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `appointment_conflict`, `appointment_changed`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "appointment_conflict",
+              "appointment_changed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `appointment_rejected`.",
+            "x-error-codes": [
+              "client_not_found",
+              "appointment_rejected"
             ],
             "content": {
               "application/json": {
@@ -1327,271 +2220,11 @@
         }
       }
     },
-    "/appointments/{id}": {
-      "patch": {
-        "operationId": "updateAppointment",
-        "summary": "Zmień wizytę",
-        "description": "Zmienia termin, klientkę, opis i pozycje wizyty według reguł panelu. `expected_updated_at` to `updated_at` z ostatniego odczytu: wizyta zmieniona w międzyczasie daje 409 `appointment_changed`. `items` zastępuje całą listę pozycji: pozycja bez `appointment_item_id` jest nowa, a pominięta zostaje usunięta. Przekazuj `specialist_id` także przy pozycji bez zmian: pominięta albo `null` to przydział jak przy „Dowolny pracownik”.\n\nKwoty wymagają zakresu `write:prices`. Bez niego `price`, `discount` (także `null`) i `price_reason` dają 403 `insufficient_scope` z `details.required_scope: \"write:prices\"`. Tak samo usunięcie, zamiana albo zmiana usługi lub wariantu pozycji, która ma rabat albo cenę inną niż w cenniku, bo każda z tych operacji zmienia kwotę. Pozycję w cenie z cennika można bez tego zakresu usunąć, zamienić i dodać: nowa cena pochodzi z cennika. Zmiana kwoty wymaga `price_reason` (3-300 znaków), inaczej 422 `appointment_rejected`.\n\n`price` w groszach. `discount`: `percent` to procent, `amount` to grosze. `write:prices` nie otwiera nadpisania kolizji: treść nie przyjmuje `manager_override`.\n\nWizyta zakończona pozwala zmienić tylko kwoty i opis, a rozliczona, odwołana i nieobecność tylko opis: inne zmiany dają 409 `appointment_conflict`. Zadatek nie jest przeliczany. Dry-run pokazuje stan po zmianie, a `id` pozycji, która dopiero by powstała, to `null`.\n\nWymaga zakresu `write:appointments` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji. `Silk-Dry-Run: 1` sprawdza te same reguły bez żadnego zapisu i bez skutków. Wizytę zapisuje serwis z własną transakcją, więc równoległe żądanie z tym samym kluczem nie czeka: dostaje 409 `idempotency_in_progress` i ponawia z tym samym kluczem.",
-        "tags": [
-          "Rezerwacje"
-        ],
-        "x-silk-access": "appointments:write",
-        "x-required-scope": "write:appointments",
-        "x-rate-limit": {
-          "requests": 60,
-          "window": "1 minute"
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/SilkTimestamp"
-          },
-          {
-            "$ref": "#/components/parameters/SilkNonce"
-          },
-          {
-            "$ref": "#/components/parameters/SilkSignature"
-          },
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          },
-          {
-            "$ref": "#/components/parameters/SilkDryRun"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateAppointmentRequest"
-              },
-              "examples": {
-                "updateAppointment": {
-                  "summary": "Nowy termin i opis wizyty",
-                  "value": {
-                    "expected_updated_at": "2026-11-03T10:15:00.000Z",
-                    "start": "2026-11-10T09:00:00.000Z",
-                    "notes": "Klientka prosi o późniejszą godzinę"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Zmień wizytę",
-            "headers": {
-              "Silk-Key-Expires-At": {
-                "$ref": "#/components/headers/SilkKeyExpiresAt"
-              },
-              "Idempotent-Replay": {
-                "$ref": "#/components/headers/IdempotentReplay"
-              },
-              "Silk-Dry-Run": {
-                "$ref": "#/components/headers/SilkDryRun"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Appointment"
-                },
-                "examples": {
-                  "updateAppointment": {
-                    "summary": "Nowy termin i opis wizyty",
-                    "value": {
-                      "id": "8f1c0000-0000-4000-8000-000000000010",
-                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
-                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
-                      "status": "confirmed",
-                      "start": "2026-11-10T09:00:00.000Z",
-                      "end": "2026-11-10T10:00:00.000Z",
-                      "notes": "Klientka prosi o późniejszą godzinę",
-                      "items": [
-                        {
-                          "id": "8f1c0000-0000-4000-8000-000000000011",
-                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
-                          "service_name": "Manicure hybrydowy",
-                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
-                          "duration_minutes": 60,
-                          "variant": null,
-                          "price_cents": 12000,
-                          "discount": null,
-                          "final_price_cents": 12000
-                        }
-                      ],
-                      "total_cents": 12000,
-                      "deposit": {
-                        "required": false,
-                        "amount_cents": null,
-                        "status": null
-                      },
-                      "created_at": "2026-11-03T10:15:00.000Z",
-                      "updated_at": "2026-11-03T10:15:00.000Z",
-                      "dry_run": false
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
-            "x-error-codes": [
-              "invalid_request",
-              "idempotency_key_required"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
-            "x-error-codes": [
-              "unauthorized",
-              "signature_required",
-              "signature_expired",
-              "signature_invalid",
-              "signature_replayed"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
-            "x-error-codes": [
-              "api_key_required",
-              "ip_not_allowed",
-              "insufficient_scope",
-              "key_owner_not_authorized",
-              "feature_not_available_on_plan",
-              "tenant_suspended"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
-            "x-error-codes": [
-              "not_found"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `appointment_conflict`, `appointment_changed`.",
-            "x-error-codes": [
-              "idempotency_key_reused",
-              "idempotency_in_progress",
-              "appointment_conflict",
-              "appointment_changed"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `appointment_rejected`.",
-            "x-error-codes": [
-              "client_not_found",
-              "appointment_rejected"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
-            "x-error-codes": [
-              "rate_limited"
-            ],
-            "headers": {
-              "Retry-After": {
-                "$ref": "#/components/headers/RetryAfter"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
-            "x-error-codes": [
-              "internal_error"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
-            "x-error-codes": [
-              "signature_unavailable",
-              "service_unavailable"
-            ],
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/vouchers": {
       "post": {
         "operationId": "createVoucher",
         "summary": "Wydaj voucher kwotowy",
-        "description": "Voucher kwotowy sprzedany w sklepie. Odbiorczyni to DOKŁADNIE jedno z: `client_id`, `client` (znajdź albo załóż kartę) i `recipient_phone` (numer bez karty - voucher czeka pod nim). Opcjonalna `purchaser` to osoba płacąca, gdy voucher jest prezentem.\n\n`paid_cents < amount_cents` = sprzedaż z rabatem: wartość vouchera zostaje pełna, zapłata trafia do `paid_cents`. Kwota musi mieścić się w zakresie ustawionym przez salon (422 `voucher_amount_out_of_range` z `details.min_cents`/`max_cents`).\n\nVAT i fiskalizacja: sprzedaż vouchera to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia za nią paragonu fiskalnego, salon fiskalizuje przy realizacji vouchera. Silk niczego nie wysyła klientce (ani SMS, ani e-mail) i nie generuje kodu: w salonie voucher znajduje się po karcie klientki, po numerze telefonu (realizację potwierdza kod SMS) albo po numerze zamówienia.\n\nPozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "description": "Voucher kwotowy sprzedany w sklepie. Odbiorczyni to DOKŁADNIE jedno z: `client_id`, `client` (znajdź albo załóż kartę) i `recipient_phone` (numer bez karty - voucher czeka pod nim). Opcjonalna `purchaser` to osoba płacąca, gdy voucher jest prezentem.\n\n`paid_cents < amount_cents` = sprzedaż z rabatem: wartość vouchera zostaje pełna, zapłata trafia do `paid_cents`. Kwota musi mieścić się w zakresie ustawionym przez salon (422 `voucher_amount_out_of_range` z `details.min_cents`/`max_cents`). Jeden klucz wydaje w ciągu 24 godzin vouchery i karnety o łącznej wartości najwyżej `details.limit_cents` (limit wspólny dla obu); ponad to 422 `issue_daily_limit_reached` z `details.issued_cents` (wartość wydana w oknie).\n\nVAT i fiskalizacja: sprzedaż vouchera to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia za nią paragonu fiskalnego, salon fiskalizuje przy realizacji vouchera. Silk niczego nie wysyła klientce (ani SMS, ani e-mail) i nie generuje kodu: w salonie voucher znajduje się po karcie klientki, po numerze telefonu (realizację potwierdza kod SMS) albo po numerze zamówienia.\n\nPola `client` i `purchaser.client` szukają karty po telefonie albo e-mailu, więc każde z nich liczy się do limitu wyszukiwań klucza wspólnego z `POST /clients/resolve` (300 na godzinę, wliczając dry-run; ponad to 429 `rate_limited` z `Retry-After`). Klucz zawężony do salonów (`location_ids`) dostaje przy tych polach 403 `insufficient_scope` z `details.reason: \"location_restricted_key\"`; `client_id` i `recipient_phone` nie są objęte ani limitem, ani tym ograniczeniem.\n\nPozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
         "tags": [
           "Vouchery"
         ],
@@ -1821,13 +2454,14 @@
             }
           },
           "422": {
-            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `vouchers_disabled`, `voucher_amount_out_of_range`, `payment_exceeds_value`.",
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `vouchers_disabled`, `voucher_amount_out_of_range`, `issue_daily_limit_reached`, `payment_exceeds_value`.",
             "x-error-codes": [
               "client_not_found",
               "client_identity_required",
               "client_limit_reached",
               "vouchers_disabled",
               "voucher_amount_out_of_range",
+              "issue_daily_limit_reached",
               "payment_exceeds_value"
             ],
             "content": {
@@ -2302,7 +2936,7 @@
       "post": {
         "operationId": "createPass",
         "summary": "Wydaj karnet",
-        "description": "Karnet z szablonu, który salon sprzedaje poza kasą (`sellable: true` w `GET /pass-templates`). Karnet wymaga karty klientki: DOKŁADNIE jedno z `client_id` i `client`.\n\n`paid_cents` mniejsze od ceny szablonu = sprzedaż z rabatem: liczba wejść zostaje z szablonu, wartość jednego wejścia (`unit_value_cents`) liczy się od zapłaty.\n\nVAT i fiskalizacja: sprzedaż karnetu fiskalizuje sklep - Silk nie wystawia paragonu. Silk niczego nie wysyła klientce.\n\nPozycja zamówienia realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
+        "description": "Karnet z szablonu, który salon sprzedaje poza kasą (`sellable: true` w `GET /pass-templates`). Karnet wymaga karty klientki: DOKŁADNIE jedno z `client_id` i `client`.\n\n`paid_cents` mniejsze od ceny szablonu = sprzedaż z rabatem: liczba wejść zostaje z szablonu, wartość jednego wejścia (`unit_value_cents`) liczy się od zapłaty. Wydany karnet liczy się do dobowego limitu klucza wspólnego z voucherami według ceny szablonu, nie zapłaty: ponad limit 422 `issue_daily_limit_reached` z `details.limit_cents` i `details.issued_cents`.\n\nPole `client` szuka karty po telefonie albo e-mailu, więc liczy się do limitu wyszukiwań klucza wspólnego z `POST /clients/resolve` (300 na godzinę, wliczając dry-run; ponad to 429 `rate_limited` z `Retry-After`). Klucz zawężony do salonów (`location_ids`) dostaje przy tym polu 403 `insufficient_scope` z `details.reason: \"location_restricted_key\"`; `client_id` nie są objęte ani limitem, ani tym ograniczeniem.\n\nVAT i fiskalizacja: sprzedaż karnetu fiskalizuje sklep - Silk nie wystawia paragonu. Silk niczego nie wysyła klientce.\n\nPozycja zamówienia realizuje się raz: drugi zapis tej pozycji innym kluczem idempotencji = 409 `order_line_already_fulfilled` z `details.existing_id`.\n\nWymaga zakresu `write:commerce` i nagłówka `Idempotency-Key`. Treść jest walidowana PRZED kontrolą klucza idempotencji (zła treść = 400 `invalid_request` także bez klucza). `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje.",
         "tags": [
           "Karnety"
         ],
@@ -2462,11 +3096,12 @@
             }
           },
           "422": {
-            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `passes_disabled`, `pass_template_not_sellable`, `pass_template_promotional`, `payment_exceeds_value`.",
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `client_not_found`, `client_identity_required`, `client_limit_reached`, `issue_daily_limit_reached`, `passes_disabled`, `pass_template_not_sellable`, `pass_template_promotional`, `payment_exceeds_value`.",
             "x-error-codes": [
               "client_not_found",
               "client_identity_required",
               "client_limit_reached",
+              "issue_daily_limit_reached",
               "passes_disabled",
               "pass_template_not_sellable",
               "pass_template_promotional",
@@ -5558,6 +6193,149 @@
         ],
         "additionalProperties": false
       },
+      "CalendarEntry": {
+        "description": "Wpis kalendarza salonu: wizyta bez notatek, cen i danych osobowych klientki.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "service_id": {
+                  "type": "string"
+                },
+                "service_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "specialist_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "service_id",
+                "service_name",
+                "specialist_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "location_id",
+          "client_id",
+          "status",
+          "start",
+          "end",
+          "items",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "CalendarList": {
+        "description": "Strona wizyt w oknie dat.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarEntry"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "AvailabilitySlot": {
+        "description": "Wolny termin. `specialist_id: null` = usługa bez specjalistki (np. na urządzeniu).",
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "specialist_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "specialist_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "specialist_id",
+          "specialist_name"
+        ],
+        "additionalProperties": false
+      },
+      "Availability": {
+        "description": "Wolne terminy usługi w jednym dniu, bez stronicowania.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AvailabilitySlot"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "additionalProperties": false
+      },
       "Voucher": {
         "description": "Voucher kwotowy. `amount_cents` = wartość, `balance_cents` = saldo, `paid_cents` = zapłata w sklepie. `expires_at` wynika z ustawienia salonu „Ważność vouchera”; `null` = bezterminowo. Voucher wydany przez API jest od razu `active`, potem `used_up`, `expired` albo `void`; `pending_payment` dotyczy wyłącznie sprzedaży w aplikacji klientki. W dry-runie pola obiektów, które dopiero by powstały, są `null`.",
         "type": "object",
@@ -5834,6 +6612,7 @@
                   "client_limit_reached",
                   "vouchers_disabled",
                   "voucher_amount_out_of_range",
+                  "issue_daily_limit_reached",
                   "passes_disabled",
                   "pass_template_not_sellable",
                   "pass_template_promotional",
@@ -6005,6 +6784,11 @@
             "code": "voucher_amount_out_of_range",
             "status": 422,
             "message": "Kwota vouchera jest poza zakresem ustawionym przez salon."
+          },
+          {
+            "code": "issue_daily_limit_reached",
+            "status": 422,
+            "message": "Ten klucz API wydał w ciągu ostatnich 24 godzin vouchery i karnety o łącznej wartości równej dobowemu limitowi. Kolejne wydanie będzie możliwe, gdy starsze wydania wyjdą poza okno 24 godzin."
           },
           {
             "code": "passes_disabled",

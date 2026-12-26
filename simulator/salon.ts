@@ -19,6 +19,10 @@ export class SimError extends Error {
 
 const VOUCHER_MIN = 5_000;
 const VOUCHER_MAX = 50_000;
+const CALENDAR_MAX_DAYS = 31;
+const DAY_MS = 86_400_000;
+/** Godziny (UTC), o których symulator proponuje wizytę. Prawdziwy salon liczy grafik, sprzęt i godziny otwarcia. */
+const SLOT_HOURS = [9, 10, 11, 12, 13, 14];
 
 function example(operation: Operation): Json {
   const media = Object.entries(operation.raw.responses).find(([status]) => status.startsWith("2"))?.[1].content?.["application/json"];
@@ -45,6 +49,8 @@ export class Salon {
   constructor(spec: OpenApi, operations: Operation[]) {
     this.#spec = spec;
     this.#operations = new Map(operations.map((operation) => [operation.id, operation]));
+    const booked = this.#example("getAppointment");
+    this.#appointments.set(String(booked.id), booked);
   }
 
   /** Wykonuje operację. Dla próby stan wraca do punktu wyjścia, a nowe obiekty mają `id: null`. */
@@ -111,6 +117,12 @@ export class Salon {
         return this.#void("passes", path.id, body);
       case "getOrder":
         return this.#order(path.external_order_id ?? "", query.get("shop"));
+      case "listCalendar":
+        return this.#calendar(path.location_id, query);
+      case "listAvailability":
+        return this.#availability(path.location_id, query);
+      case "getAppointment":
+        return structuredClone(this.#appointment(path.id));
       case "createAppointment":
         return this.#createAppointment(body);
       case "updateAppointment":
@@ -121,8 +133,58 @@ export class Salon {
     }
   }
 
-  #location(id: unknown): void {
-    if (!(this.#example("listLocations").data as Json[]).some((location) => location.id === id)) throw new SimError("not_found");
+  #location(id: unknown): Json {
+    const location = (this.#example("listLocations").data as Json[]).find((item) => item.id === id);
+    if (!location) throw new SimError("not_found");
+    return location;
+  }
+
+  #appointment(id: string | undefined): Json {
+    const appointment = this.#appointments.get(id ?? "");
+    if (!appointment) throw new SimError("not_found");
+    return appointment;
+  }
+
+  /** Wpis kalendarza nie niesie notatek, cen ani zadatku. Dzień liczymy w strefie salonu, jak produkcja. */
+  #calendar(locationId: string | undefined, query: URLSearchParams): Json {
+    const timeZone = String(this.#location(locationId).timezone);
+    const from = query.get("from") ?? "";
+    const to = query.get("to") ?? "";
+    if (from > to) throw new SimError("invalid_request", { field: "to", reason: "to_before_from" });
+    if ((Date.parse(to) - Date.parse(from)) / DAY_MS >= CALENDAR_MAX_DAYS) throw new SimError("invalid_request", { field: "to", max_days: CALENDAR_MAX_DAYS });
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const data = [...this.#appointments.values()]
+      .filter((item) => item.location_id === locationId)
+      .filter((item) => {
+        const date = day.format(new Date(String(item.start)));
+        return date >= from && date <= to;
+      })
+      .sort((a, b) => String(a.start).localeCompare(String(b.start)))
+      .map(({ id, location_id, client_id, status, start, end, items, updated_at }) => ({
+        id, location_id, client_id, status, start, end,
+        items: (items as Json[]).map(({ service_id, service_name, specialist_id }) => ({ service_id, service_name, specialist_id })),
+        updated_at,
+      }));
+    return { data, next_cursor: null };
+  }
+
+  /** Stałe godziny minus wizyty zapisane w symulatorze: po zapisie termin znika, jak w salonie. */
+  #availability(locationId: string | undefined, query: URLSearchParams): Json {
+    this.#location(locationId);
+    const service = (this.#example("listServices").data as Json[]).find((item) => item.id === query.get("service_id"));
+    if (!service) throw new SimError("not_found");
+    const wanted = query.get("specialist_id");
+    const specialists = (this.#example("listSpecialists").data as Json[])
+      .filter((item) => (item.service_ids as string[]).includes(String(service.id)) && (!wanted || item.id === wanted));
+    const busy = (specialistId: unknown, start: number, end: number) => [...this.#appointments.values()].some((item) =>
+      Date.parse(String(item.start)) < end && Date.parse(String(item.end)) > start && (item.items as Json[]).some((line) => line.specialist_id === specialistId));
+    const data = SLOT_HOURS.flatMap((hour) => {
+      const start = Date.parse(`${query.get("date")}T00:00:00.000Z`) + hour * 3_600_000;
+      const end = start + Number(service.duration_minutes) * 60_000;
+      const free = specialists.find((item) => !busy(item.id, start, end));
+      return free ? [{ start: new Date(start).toISOString(), end: new Date(end).toISOString(), specialist_id: free.id, specialist_name: free.display_name }] : [];
+    });
+    return { data };
   }
 
   /** Szablon z przykładu i drugi, którego salon nie sprzedaje poza kasą: wtyczka ma go pominąć. */
@@ -248,8 +310,7 @@ export class Salon {
   }
 
   #updateAppointment(id: string, body: Json): Json {
-    const current = this.#appointments.get(id);
-    if (!current) throw new SimError("not_found");
+    const current = this.#appointment(id);
     if (body.expected_updated_at !== current.updated_at) throw new SimError("appointment_changed");
     const next = { ...current };
     if (body.start) {
