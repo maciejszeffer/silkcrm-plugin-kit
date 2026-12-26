@@ -416,6 +416,25 @@
    "credentials": "readonly"
   },
   {
+   "name": "wolne terminy przed zapisem",
+   "operation": "listAvailability",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.start": "2027-01-11T09:00:00.000Z",
+     "data.0.specialist_name": "Kasia"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "service_id": "8f1c0000-0000-4000-8000-000000000003",
+    "date": "2027-01-11"
+   },
+   "credentials": "booking"
+  },
+  {
    "name": "wizyta",
    "operation": "createAppointment",
    "expect": {
@@ -477,6 +496,117 @@
    },
    "key": "wizyta:1:zmiana2",
    "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "zapisany termin znika z wolnych",
+   "operation": "listAvailability",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.start": "2027-01-11T10:00:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "service_id": "8f1c0000-0000-4000-8000-000000000003",
+    "date": "2027-01-11"
+   },
+   "credentials": "booking"
+  },
+  {
+   "name": "kalendarz pokazuje zapisaną wizytę",
+   "operation": "listCalendar",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.id": "$wizyta",
+     "data.0.items.0.service_id": "8f1c0000-0000-4000-8000-000000000003"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2027-01-11",
+    "to": "2027-01-11"
+   },
+   "credentials": "booking"
+  },
+  {
+   "name": "kalendarz innego dnia",
+   "operation": "listCalendar",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.id": "8f1c0000-0000-4000-8000-000000000010"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2026-11-10",
+    "to": "2026-12-10"
+   },
+   "credentials": "booking"
+  },
+  {
+   "name": "okno kalendarza ponad 31 dni",
+   "operation": "listCalendar",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2027-01-01",
+    "to": "2027-02-01"
+   },
+   "credentials": "booking"
+  },
+  {
+   "name": "kalendarz bez zakresu rezerwacji",
+   "operation": "listCalendar",
+   "expect": {
+    "apiError": "insufficient_scope"
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2027-01-11",
+    "to": "2027-01-11"
+   },
+   "credentials": "readonly"
+  },
+  {
+   "name": "szczegóły wizyty",
+   "operation": "getAppointment",
+   "expect": {
+    "status": 200,
+    "data": {
+     "notes": "Później",
+     "total_cents": 12000
+    }
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "credentials": "booking"
+  },
+  {
+   "name": "nieznana wizyta",
+   "operation": "getAppointment",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "nie-ma"
+   ],
    "credentials": "booking"
   },
   {

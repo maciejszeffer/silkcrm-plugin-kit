@@ -1,5 +1,5 @@
 // WYGENEROWANE przez tools/generate.ts ze spec/openapi.json. Nie edytuj ręcznie.
-import type { Appointment, CreateAppointmentRequest, CreatePassRequest, CreateVoucherRequest, LocationList, Order, Pass, PassTemplateList, ResolveClientRequest, ResolveClientResponse, ServiceList, SpecialistList, UpdateAppointmentRequest, VoidFundRequest, Voucher } from "./types.ts";
+import type { Appointment, Availability, CalendarList, CreateAppointmentRequest, CreatePassRequest, CreateVoucherRequest, LocationList, Order, Pass, PassTemplateList, ResolveClientRequest, ResolveClientResponse, ServiceList, SpecialistList, UpdateAppointmentRequest, VoidFundRequest, Voucher } from "./types.ts";
 
 export type OperationDefinition = { method: string; path: string; write: boolean; query: readonly string[] };
 
@@ -10,8 +10,11 @@ export const OPERATIONS = {
   listSpecialists: { method: "GET", path: "/locations/{location_id}/specialists", write: false, query: ["limit","cursor"] },
   listPassTemplates: { method: "GET", path: "/pass-templates", write: false, query: ["limit","cursor"] },
   resolveClient: { method: "POST", path: "/clients/resolve", write: true, query: [] },
-  createAppointment: { method: "POST", path: "/appointments", write: true, query: [] },
+  listCalendar: { method: "GET", path: "/locations/{location_id}/calendar", write: false, query: ["limit","cursor","from","to"] },
+  listAvailability: { method: "GET", path: "/locations/{location_id}/availability", write: false, query: ["service_id","date","specialist_id"] },
+  getAppointment: { method: "GET", path: "/appointments/{id}", write: false, query: [] },
   updateAppointment: { method: "PATCH", path: "/appointments/{id}", write: true, query: [] },
+  createAppointment: { method: "POST", path: "/appointments", write: true, query: [] },
   createVoucher: { method: "POST", path: "/vouchers", write: true, query: [] },
   getVoucher: { method: "GET", path: "/vouchers/{id}", write: false, query: [] },
   voidVoucher: { method: "POST", path: "/vouchers/{id}/void", write: true, query: [] },
@@ -73,14 +76,29 @@ export abstract class SilkOperations {
     return this.call<ResolveClientResponse>("resolveClient", { path: {}, body, idempotencyKey: options?.idempotencyKey });
   }
 
-  /** Zapisz wizytę. POST /appointments, zakres `write:appointments`. */
-  createAppointment(body: CreateAppointmentRequest, options: WriteOptions): Promise<SilkResult<Appointment>> {
-    return this.call<Appointment>("createAppointment", { path: {}, body, idempotencyKey: options?.idempotencyKey });
+  /** Wizyty salonu w oknie dat. GET /locations/{location_id}/calendar, zakres `read:appointments`. */
+  listCalendar(locationId: string, query: { limit?: number; cursor?: string; from: string; to: string }): Promise<SilkResult<CalendarList>> {
+    return this.call<CalendarList>("listCalendar", { path: { location_id: locationId }, query });
+  }
+
+  /** Wolne terminy usługi. GET /locations/{location_id}/availability, zakres `read:appointments`. */
+  listAvailability(locationId: string, query: { service_id: string; date: string; specialist_id?: string }): Promise<SilkResult<Availability>> {
+    return this.call<Availability>("listAvailability", { path: { location_id: locationId }, query });
+  }
+
+  /** Szczegóły wizyty. GET /appointments/{id}, zakres `read:appointments`. */
+  getAppointment(id: string): Promise<SilkResult<Appointment>> {
+    return this.call<Appointment>("getAppointment", { path: { id } });
   }
 
   /** Zmień wizytę. PATCH /appointments/{id}, zakres `write:appointments`. */
   updateAppointment(id: string, body: UpdateAppointmentRequest, options: WriteOptions): Promise<SilkResult<Appointment>> {
     return this.call<Appointment>("updateAppointment", { path: { id }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Zapisz wizytę. POST /appointments, zakres `write:appointments`. */
+  createAppointment(body: CreateAppointmentRequest, options: WriteOptions): Promise<SilkResult<Appointment>> {
+    return this.call<Appointment>("createAppointment", { path: {}, body, idempotencyKey: options?.idempotencyKey });
   }
 
   /** Wydaj voucher kwotowy. POST /vouchers, zakres `write:commerce`. */

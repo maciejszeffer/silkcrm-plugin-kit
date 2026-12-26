@@ -61,7 +61,8 @@ function generateTsOperations(): string {
       params.push("options: WriteOptions");
       call.push("idempotencyKey: options?.idempotencyKey");
     } else if (op.queryParams.length) {
-      params.push(`query: { ${op.queryParams.map((item) => `${item.name}?: ${tsType(item.schema)}`).join("; ")} } = {}`);
+      const optional = op.queryParams.every((item) => !item.required);
+      params.push(`query: { ${op.queryParams.map((item) => `${item.name}${item.required ? "" : "?"}: ${tsType(item.schema)}`).join("; ")} }${optional ? " = {}" : ""}`);
       call.push("query");
     }
     return `  /** ${summary(op)} */\n  ${op.id}(${params.join(", ")}): Promise<SilkResult<${op.responseSchema}>> {\n    return this.call<${op.responseSchema}>("${op.id}", { ${call.join(", ")} });\n  }`;

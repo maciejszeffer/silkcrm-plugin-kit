@@ -33,6 +33,8 @@ export type RawOperation = {
   requestBody?: { content: { "application/json": Media } };
   responses: Record<string, { content?: { "application/json"?: Media } }>;
   "x-required-scope"?: string;
+  /** Zakresy, które także otwierają operację, np. lista salonów dla klucza rezerwacji. */
+  "x-also-allowed-scopes"?: string[];
 };
 export type OpenApi = {
   info: { version: string };
@@ -50,9 +52,10 @@ export type Operation = {
   path: string;
   summary: string;
   scope: string;
+  alsoAllowedScopes: string[];
   write: boolean;
   pathParams: string[];
-  queryParams: Array<{ name: string; schema: Schema }>;
+  queryParams: Array<{ name: string; required: boolean; schema: Schema }>;
   requestSchema: string | null;
   responseSchema: string;
   raw: RawOperation;
@@ -149,9 +152,10 @@ export function listOperations(spec: OpenApi): Operation[] {
         path,
         summary: raw.summary,
         scope: raw["x-required-scope"] ?? "",
+        alsoAllowedScopes: raw["x-also-allowed-scopes"] ?? [],
         write: method !== "get",
         pathParams: [...path.matchAll(/\{([a-z_]+)\}/g)].map((match) => match[1] ?? ""),
-        queryParams: parameters.filter((item) => item.in === "query").map(({ name, schema }) => ({ name, schema })),
+        queryParams: parameters.filter((item) => item.in === "query").map(({ name, required, schema }) => ({ name, required: required === true, schema })),
         requestSchema: raw.requestBody ? refName(raw.requestBody.content["application/json"].schema, raw.operationId) : null,
         responseSchema: refName(success?.content?.["application/json"]?.schema, raw.operationId),
         raw,

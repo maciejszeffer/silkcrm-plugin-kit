@@ -230,6 +230,41 @@ export type Appointment = {
   dry_run?: boolean;
 };
 
+/** Wpis kalendarza salonu: wizyta bez notatek, cen i danych osobowych klientki. */
+export type CalendarEntry = {
+  id: string;
+  location_id: string;
+  client_id: string | null;
+  status: string;
+  start: string;
+  end: string;
+  items: Array<{
+    service_id: string;
+    service_name: string | null;
+    specialist_id: string | null;
+  }>;
+  updated_at: string | null;
+};
+
+/** Strona wizyt w oknie dat. */
+export type CalendarList = {
+  data: Array<CalendarEntry>;
+  next_cursor: string | null;
+};
+
+/** Wolny termin. `specialist_id: null` = usługa bez specjalistki (np. na urządzeniu). */
+export type AvailabilitySlot = {
+  start: string;
+  end: string;
+  specialist_id: string | null;
+  specialist_name: string | null;
+};
+
+/** Wolne terminy usługi w jednym dniu, bez stronicowania. */
+export type Availability = {
+  data: Array<AvailabilitySlot>;
+};
+
 /** Voucher kwotowy. `amount_cents` = wartość, `balance_cents` = saldo, `paid_cents` = zapłata w sklepie. `expires_at` wynika z ustawienia salonu „Ważność vouchera”; `null` = bezterminowo. Voucher wydany przez API jest od razu `active`, potem `used_up`, `expired` albo `void`; `pending_payment` dotyczy wyłącznie sprzedaży w aplikacji klientki. W dry-runie pola obiektów, które dopiero by powstały, są `null`. */
 export type Voucher = {
   id: string | null;
@@ -276,7 +311,7 @@ export type Order = {
 /** Jedyny kształt błędu API. Kody i statusy: `x-error-codes`. */
 export type ErrorBody = {
   error: {
-    code: "unauthorized" | "api_key_required" | "signature_required" | "signature_expired" | "signature_invalid" | "signature_replayed" | "signature_unavailable" | "ip_not_allowed" | "insufficient_scope" | "key_owner_not_authorized" | "feature_not_available_on_plan" | "tenant_suspended" | "module_disabled" | "rate_limited" | "invalid_request" | "invalid_cursor" | "not_found" | "idempotency_key_required" | "idempotency_key_reused" | "idempotency_in_progress" | "order_line_already_fulfilled" | "client_not_found" | "client_identity_required" | "client_limit_reached" | "vouchers_disabled" | "voucher_amount_out_of_range" | "passes_disabled" | "pass_template_not_sellable" | "pass_template_promotional" | "payment_exceeds_value" | "fund_partially_used" | "fund_already_closed" | "appointment_conflict" | "appointment_changed" | "appointment_rejected" | "internal_error" | "service_unavailable";
+    code: "unauthorized" | "api_key_required" | "signature_required" | "signature_expired" | "signature_invalid" | "signature_replayed" | "signature_unavailable" | "ip_not_allowed" | "insufficient_scope" | "key_owner_not_authorized" | "feature_not_available_on_plan" | "tenant_suspended" | "module_disabled" | "rate_limited" | "invalid_request" | "invalid_cursor" | "not_found" | "idempotency_key_required" | "idempotency_key_reused" | "idempotency_in_progress" | "order_line_already_fulfilled" | "client_not_found" | "client_identity_required" | "client_limit_reached" | "vouchers_disabled" | "voucher_amount_out_of_range" | "issue_daily_limit_reached" | "passes_disabled" | "pass_template_not_sellable" | "pass_template_promotional" | "payment_exceeds_value" | "fund_partially_used" | "fund_already_closed" | "appointment_conflict" | "appointment_changed" | "appointment_rejected" | "internal_error" | "service_unavailable";
     message: string;
     details?: Record<string, unknown>;
     request_id: string;
