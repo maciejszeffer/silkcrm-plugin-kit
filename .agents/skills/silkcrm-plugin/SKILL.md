@@ -1,6 +1,6 @@
 ---
 name: silkcrm-plugin
-description: Buduje wtyczkę, integrację albo connector do SilkCRM przez publiczne API i webhooki. Użyj, gdy ktoś chce połączyć sklep, stronę, arkusz, automatyzację lub własny program z Silkiem, wydawać vouchery i karnety z zewnątrz, umawiać wizyty przez API albo reagować na zdarzenia salonu.
+description: Buduje wtyczkę, integrację albo connector do SilkCRM przez publiczne API i webhooki. Użyj, gdy ktoś chce połączyć sklep, stronę, arkusz, automatyzację lub własny program z Silkiem, wydawać vouchery i karnety z zewnątrz, umawiać i odwoływać wizyty, zmieniać usługi, ceny i grafiki przez API, pobierać faktury za Silka albo reagować na zdarzenia salonu.
 ---
 
 # Budowa wtyczki do SilkCRM
@@ -31,7 +31,7 @@ Przeczytaj `description` wybranych operacji: są tam reguły, kody błędów i s
 
 ## 4. Napisz i przetestuj na symulatorze
 
-Uruchom `npm run simulator` w tle. Wypisze gotowe klucze dla trzech ról: wybierz najwęższą.
+Uruchom `npm run simulator` w tle. Wypisze gotowe klucze dla kilku ról: wybierz najwęższą.
 
 Sprawdź co najmniej: ścieżkę udaną, powtórzenie tej samej czynności (nic nie powstaje drugi raz), odmowę z API, brak sieci, zwrot i, przy webhookach, zły podpis. Błąd wywołasz tak:
 
@@ -39,7 +39,7 @@ Sprawdź co najmniej: ścieżkę udaną, powtórzenie tej samej czynności (nic 
 curl -X POST http://127.0.0.1:4010/__sim/next-error -d '{"code":"rate_limited","times":1}'
 ```
 
-Symulator nie zna reguł prawdziwego salonu (grafiki, kolizje, limity planu). Nie obiecuj, że skoro tu działa, salon przyjmie każdą wizytę.
+Symulator nie zna reguł prawdziwego salonu (kolizje, sprzęt, zasady zadatku, limity planu). Nie obiecuj, że skoro tu działa, salon przyjmie każdą wizytę.
 
 ## 5. Kontrola
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "SilkCRM REST API",
     "version": "1.1.0",
-    "description": "REST API SilkCRM dla sklepów internetowych salonów: odczyt oferty salonu oraz wydawanie voucherów kwotowych i karnetów sprzedanych w sklepie.\n\n## Uwierzytelnianie\n\nKażde zapytanie niesie klucz API salonu w nagłówku `Authorization: Bearer silk_live_…` oraz podpis (rozdział „Podpis żądań”). Inne sposoby logowania (np. OAuth) dostają 403 `api_key_required`. Odczyty katalogu i sprzedaży wymagają zakresu `read:*`, odczyty rezerwacji - zakresu `read:appointments`, zapisy sklepu - zakresu `write:commerce` (wrażliwy: nie wynika z `write:all`, klucz tworzy właściciel salonu po potwierdzeniu hasłem, ważność najwyżej 90 dni). Plan salonu musi obejmować dostęp przez API (inaczej 403 `feature_not_available_on_plan`). Klucze utworzone przed wersją 1.1 nie mają sekretu podpisu i nie działają w tym API: utwórz nowy klucz.\n\n## Podpis żądań\n\nKażde żądanie (poza `openapi.json`) jest podpisane sekretem podpisu `silk_sig_…`, który widzisz raz, razem z kluczem, w Ustawienia → Zaawansowane → Klucze API. Sekret nigdy nie podróżuje w żądaniu: wysyłasz tylko wynik podpisu. Obok klucza w `Authorization` wysyłasz trzy nagłówki:\n- `Silk-Timestamp` - czas uniksowy w sekundach; różnica względem serwera nie większa niż 300 s.\n- `Silk-Nonce` - 16-64 znaków `A-Z a-z 0-9 _ -`, jednorazowy dla klucza.\n- `Silk-Signature` - `v1=` i heks HMAC-SHA256 podpisywanego tekstu, liczonego sekretem podpisu.\n\nPodpisywany tekst to sześć wierszy rozdzielonych znakiem nowej linii `\\n`, bez znaku nowej linii na końcu: `v1`, wartość `Silk-Timestamp`, wartość `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie tak, jak jest w żądaniu (z kodowaniem, np. `%23`; ścieżka operacji z tego dokumentu, np. `/vouchers`, to nie to samo: podpisujesz `/api/rest/v1/vouchers`, inaczej 401 `signature_invalid`), oraz sha256 w heksie surowej treści żądania (dla pustej treści sha256 pustego napisu).\n\nTreść wysłana skompresowana (`Content-Encoding: gzip`) jest podpisywana po dekompresji. Nagłówek `Silk-Key-Expires-At` (czas wygaśnięcia klucza, ISO 8601) dostają odpowiedzi, które przeszły kontrolę klucza.\n\nPonowienie po utracie połączenia podpisujesz od nowa: nowy `Silk-Timestamp`, nowy `Silk-Nonce` i nowy podpis. W zapisach zostaje ten sam `Idempotency-Key`, więc ponowienie nie robi drugiego skutku. Powtórzony `Silk-Nonce` to 401 `signature_replayed`.\n\nKolejność kontroli, pierwsza porażka kończy: klucz (401 `unauthorized`), rodzaj logowania (403 `api_key_required`), podpis (401 `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`; 503 `signature_unavailable`), adres IP z listy klucza (403 `ip_not_allowed`), zakres (403 `insufficient_scope`), właściciel klucza (403 `key_owner_not_authorized`), plan (403 `feature_not_available_on_plan`).\n\nKlucz z zakresem wrażliwym albo zawężeniem (adresy IP, salony) działa wyłącznie pod `/api/rest/v1`. W MCP, narzędziach AI i moście Booksy taki klucz dostaje 403 `api_key_path_forbidden`.\n\n## Limity\n\nLimity liczą się wspólnie dla wszystkich tras jednego klucza API: odczyty 120 zapytań na minutę, zapisy 60 zapytań na minutę (osobne liczniki odczytów i zapisów). Niezależnie od klucza obowiązuje limit 300 zapytań na minutę z jednego adresu IP, odczyty i zapisy razem. Wyszukiwanie klientki po telefonie albo e-mailu (`POST /clients/resolve` oraz pola `client` w `POST /vouchers` i `POST /passes`) ma dodatkowy limit 300 na godzinę na klucz, wliczając dry-run. Po przekroczeniu któregokolwiek: 429 `rate_limited` z `details.retry_after` (sekundy) i nagłówkiem `Retry-After`. Treść żądania ma najwyżej 64 KB; dłuższa daje 400 `invalid_request` z `details.reason = \"body_too_large\"`.\n\n## Błędy\n\nKażdy błąd ma ten sam kształt: `{ \"error\": { \"code\", \"message\", \"details\"?, \"request_id\" } }`. Rozgałęziaj się po `code` (lista w schemacie `Error`, pole `x-error-codes`), nie po treści `message` (po polsku, może się zmienić). `request_id` podaj przy zgłoszeniu. Obcy i nieistniejący zasób to ten sam 404 `not_found`.\n\n## Konwencje\n\nKwoty w groszach (`*_cents`, liczby całkowite) w złotówkach: API nie ma pola waluty, zamówienie w innej walucie przelicz przed wysłaniem. Czasy w ISO 8601. Identyfikatory to nieprzezroczyste napisy (UUID). Listy są stronicowane kursorem (`limit`, `cursor` → `next_cursor`, `null` = ostatnia strona).\n\n## Idempotencja\n\nKażdy zapis wymaga nagłówka `Idempotency-Key` (1-255 znaków `A-Z a-z 0-9 _ - : .`). Znak `#` z numeru zamówienia jest tu niedozwolony: pomiń go. Ponowienie z tym samym kluczem i tą samą treścią zwraca zapisaną odpowiedź z nagłówkiem `Idempotent-Replay: true` - bez drugiego skutku.\n- Klucze są osobne dla każdego klucza API: nowy klucz API to nowa przestrzeń kluczy idempotencji.\n- Porównywane są metoda, ścieżka i treść (bez query string). Ten sam klucz z inną treścią = 409 `idempotency_key_reused`. Ścieżka jest porównywana dosłownie, więc ten sam klucz z inaczej zapisaną ścieżką (ukośnik na końcu, inne kodowanie identyfikatora) też daje 409 `idempotency_key_reused`.\n- Zapamiętywane są wyłącznie odpowiedzi 2xx. Po błędzie ten sam klucz można ponowić z poprawioną treścią.\n- Równoległe żądanie z tym samym kluczem czeka na pierwsze i dostaje jego odpowiedź jako powtórkę.\n- Treść jest walidowana przed kontrolą klucza: zła treść daje 400 `invalid_request` nawet bez nagłówka.\n- Niezależnie od klucza pozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: 409 `order_line_already_fulfilled` z `details.existing_id`.\n\n## Próba bez skutków (dry-run)\n\nNagłówek `Silk-Dry-Run: 1` wykonuje zapis w całości i go wycofuje: odpowiedź ma `\"dry_run\": true`, nagłówek `Silk-Dry-Run: 1`, a obiekty, które dopiero by powstały, mają `id: null`. Brak nagłówka albo `0` = zwykły zapis; każda inna wartość = 400 `invalid_request`. Dry-run z kluczem idempotencji już użytym w prawdziwym zapisie zwraca zapisaną PRAWDZIWĄ odpowiedź (z `\"dry_run\": false`) oraz `Silk-Dry-Run: 1`.\n\n## Zamówienia sklepu\n\nKażdy zapis podaje `external_order_id` (1-100 znaków, przycinany ze spacji; podawaj numer widoczny dla klientki, bo po nim recepcja znajdzie voucher w kasie), opcjonalnie `external_order_line_id` i `shop` (`shopify`, `woocommerce`, `other` - domyślnie `other`). W ścieżce (`GET /orders/{external_order_id}`) znak `#` koduj jako `%23`. Unieważnić (zwrot) można wyłącznie obiekt utworzony przez API dla tego samego zamówienia (`external_order_id` + `shop`) - każdy inny przypadek to 404.\n\n## Klientki i zgody\n\nOdpowiedzi nie niosą danych osobowych - wyłącznie identyfikatory kart (wyjątek: `recipient_phone`, który podał sam sklep). Zgody marketingowe ze sklepu to wyłącznie nadanie. Wysyłaj `consents.sms` lub `consents.email` tylko wtedy, gdy klientka zaznaczyła w sklepie osobną zgodę na marketing w tym kanale, z datą jej udzielenia w `granted_at`: zakup ani akceptacja regulaminu nie są zgodą. Treść zgody ustala salon, a sklep przechowuje dowód jej udzielenia. Zgoda starsza niż ostatnie cofnięcie kanału jest pomijana, a zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty. Silk niczego nie wysyła klientce przy wydaniu vouchera ani karnetu.\n\n## VAT i fiskalizacja\n\nVoucher kwotowy: sprzedaż to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia paragonu fiskalnego, salon fiskalizuje przy realizacji. Karnet: sprzedaż fiskalizuje sklep; Silk nie wystawia paragonu przy sprzedaży ze sklepu."
+    "description": "REST API SilkCRM dla integracji salonu. Sklep internetowy czyta ofertę i wydaje vouchery oraz karnety, a własny system salonu prowadzi rezerwacje, usługi i grafiki oraz pobiera faktury za Silka.\n\n## Uwierzytelnianie\n\nKażde zapytanie niesie klucz API salonu w nagłówku `Authorization: Bearer silk_live_…` oraz podpis (rozdział „Podpis żądań”). Inne sposoby logowania (np. OAuth) dostają 403 `api_key_required`. Odczyty katalogu i sprzedaży wymagają zakresu `read:*`, rezerwacje, usługi, grafiki i rozliczenia mają własne zakresy (np. `read:appointments`), zmiana kwot zakres `write:prices`, zapisy sklepu - zakresu `write:commerce` (wrażliwy: nie wynika z `write:all`, klucz tworzy właściciel salonu po potwierdzeniu hasłem, ważność najwyżej 90 dni). Plan salonu musi obejmować dostęp przez API (inaczej 403 `feature_not_available_on_plan`). Klucze utworzone przed wersją 1.1 nie mają sekretu podpisu i nie działają w tym API: utwórz nowy klucz.\n\n## Podpis żądań\n\nKażde żądanie (poza `openapi.json`) jest podpisane sekretem podpisu `silk_sig_…`, który widzisz raz, razem z kluczem, w Ustawienia → Zaawansowane → Klucze API. Sekret nigdy nie podróżuje w żądaniu: wysyłasz tylko wynik podpisu. Obok klucza w `Authorization` wysyłasz trzy nagłówki:\n- `Silk-Timestamp` - czas uniksowy w sekundach; różnica względem serwera nie większa niż 300 s.\n- `Silk-Nonce` - 16-64 znaków `A-Z a-z 0-9 _ -`, jednorazowy dla klucza.\n- `Silk-Signature` - `v1=` i heks HMAC-SHA256 podpisywanego tekstu, liczonego sekretem podpisu.\n\nPodpisywany tekst to sześć wierszy rozdzielonych znakiem nowej linii `\\n`, bez znaku nowej linii na końcu: `v1`, wartość `Silk-Timestamp`, wartość `Silk-Nonce`, metoda wielkimi literami, PEŁNA ścieżka z prefiksem `/api/rest/v1` i parametrami zapytania dokładnie tak, jak jest w żądaniu (z kodowaniem, np. `%23`; ścieżka operacji z tego dokumentu, np. `/vouchers`, to nie to samo: podpisujesz `/api/rest/v1/vouchers`, inaczej 401 `signature_invalid`), oraz sha256 w heksie surowej treści żądania (dla pustej treści sha256 pustego napisu).\n\nTreść wysłana skompresowana (`Content-Encoding: gzip`) jest podpisywana po dekompresji. Nagłówek `Silk-Key-Expires-At` (czas wygaśnięcia klucza, ISO 8601) dostają odpowiedzi, które przeszły kontrolę klucza.\n\nPonowienie po utracie połączenia podpisujesz od nowa: nowy `Silk-Timestamp`, nowy `Silk-Nonce` i nowy podpis. W zapisach zostaje ten sam `Idempotency-Key`, więc ponowienie nie robi drugiego skutku. Powtórzony `Silk-Nonce` to 401 `signature_replayed`.\n\nKolejność kontroli, pierwsza porażka kończy: klucz (401 `unauthorized`), rodzaj logowania (403 `api_key_required`), podpis (401 `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`; 503 `signature_unavailable`), adres IP z listy klucza (403 `ip_not_allowed`), zakres (403 `insufficient_scope`), właściciel klucza (403 `key_owner_not_authorized`), plan (403 `feature_not_available_on_plan`).\n\nKlucz z zakresem wrażliwym albo zawężeniem (adresy IP, salony) działa wyłącznie pod `/api/rest/v1`. W MCP, narzędziach AI i moście Booksy taki klucz dostaje 403 `api_key_path_forbidden`.\n\n## Limity\n\nLimity liczą się wspólnie dla wszystkich tras jednego klucza API: odczyty 120 zapytań na minutę, zapisy 60 zapytań na minutę (osobne liczniki odczytów i zapisów). Niezależnie od klucza obowiązuje limit 300 zapytań na minutę z jednego adresu IP, odczyty i zapisy razem. Wyszukiwanie klientki po telefonie albo e-mailu (`POST /clients/resolve` oraz pola `client` w `POST /vouchers` i `POST /passes`) ma dodatkowy limit 300 na godzinę na klucz, wliczając dry-run. `GET /billing/charges` i `GET /billing/invoices/{id}/pdf` mają dodatkowo po 30 zapytań na minutę na klucz. Po przekroczeniu któregokolwiek: 429 `rate_limited` z `details.retry_after` (sekundy) i nagłówkiem `Retry-After`. Treść żądania ma najwyżej 64 KB; dłuższa daje 400 `invalid_request` z `details.reason = \"body_too_large\"`.\n\n## Błędy\n\nKażdy błąd ma ten sam kształt: `{ \"error\": { \"code\", \"message\", \"details\"?, \"request_id\" } }`. Rozgałęziaj się po `code` (lista w schemacie `Error`, pole `x-error-codes`), nie po treści `message` (po polsku, może się zmienić). `request_id` podaj przy zgłoszeniu. Obcy i nieistniejący zasób to ten sam 404 `not_found`.\n\n## Konwencje\n\nKwoty w groszach (`*_cents`, liczby całkowite) w złotówkach: API nie ma pola waluty, zamówienie w innej walucie przelicz przed wysłaniem. Czasy w ISO 8601. Identyfikatory to nieprzezroczyste napisy (UUID). Listy są stronicowane kursorem (`limit`, `cursor` → `next_cursor`, `null` = ostatnia strona).\n\n## Idempotencja\n\nKażdy zapis wymaga nagłówka `Idempotency-Key` (1-255 znaków `A-Z a-z 0-9 _ - : .`). Znak `#` z numeru zamówienia jest tu niedozwolony: pomiń go. Ponowienie z tym samym kluczem i tą samą treścią zwraca zapisaną odpowiedź z nagłówkiem `Idempotent-Replay: true` - bez drugiego skutku.\n- Klucze są osobne dla każdego klucza API: nowy klucz API to nowa przestrzeń kluczy idempotencji.\n- Porównywane są metoda, ścieżka i treść (bez query string). Ten sam klucz z inną treścią = 409 `idempotency_key_reused`. Ścieżka jest porównywana dosłownie, więc ten sam klucz z inaczej zapisaną ścieżką (ukośnik na końcu, inne kodowanie identyfikatora) też daje 409 `idempotency_key_reused`.\n- Zapamiętywane są wyłącznie odpowiedzi 2xx. Po błędzie ten sam klucz można ponowić z poprawioną treścią.\n- Równoległe żądanie z tym samym kluczem czeka na pierwsze i dostaje jego odpowiedź jako powtórkę.\n- Treść jest walidowana przed kontrolą klucza: zła treść daje 400 `invalid_request` nawet bez nagłówka.\n- Niezależnie od klucza pozycja zamówienia (`external_order_id` + `external_order_line_id` + `shop`) realizuje się raz: 409 `order_line_already_fulfilled` z `details.existing_id`.\n\n## Próba bez skutków (dry-run)\n\nNagłówek `Silk-Dry-Run: 1` wykonuje zapis w całości i go wycofuje: odpowiedź ma `\"dry_run\": true`, nagłówek `Silk-Dry-Run: 1`, a obiekty, które dopiero by powstały, mają `id: null`. Brak nagłówka albo `0` = zwykły zapis; każda inna wartość = 400 `invalid_request`. Dry-run z kluczem idempotencji już użytym w prawdziwym zapisie zwraca zapisaną PRAWDZIWĄ odpowiedź (z `\"dry_run\": false`) oraz `Silk-Dry-Run: 1`.\n\n## Zamówienia sklepu\n\nKażdy zapis podaje `external_order_id` (1-100 znaków, przycinany ze spacji; podawaj numer widoczny dla klientki, bo po nim recepcja znajdzie voucher w kasie), opcjonalnie `external_order_line_id` i `shop` (`shopify`, `woocommerce`, `other` - domyślnie `other`). W ścieżce (`GET /orders/{external_order_id}`) znak `#` koduj jako `%23`. Unieważnić (zwrot) można wyłącznie obiekt utworzony przez API dla tego samego zamówienia (`external_order_id` + `shop`) - każdy inny przypadek to 404.\n\n## Klientki i zgody\n\nOdpowiedzi nie niosą danych osobowych - wyłącznie identyfikatory kart (wyjątek: `recipient_phone`, który podał sam sklep). Zgody marketingowe ze sklepu to wyłącznie nadanie. Wysyłaj `consents.sms` lub `consents.email` tylko wtedy, gdy klientka zaznaczyła w sklepie osobną zgodę na marketing w tym kanale, z datą jej udzielenia w `granted_at`: zakup ani akceptacja regulaminu nie są zgodą. Treść zgody ustala salon, a sklep przechowuje dowód jej udzielenia. Zgoda starsza niż ostatnie cofnięcie kanału jest pomijana, a zgoda e-mail nie wraca nigdy po odbiciu albo skardze u dostawcy poczty. Silk niczego nie wysyła klientce przy wydaniu vouchera ani karnetu.\n\n## VAT i fiskalizacja\n\nVoucher kwotowy: sprzedaż to wpłata na bon wielokrotnego przeznaczenia - sklep NIE wystawia paragonu fiskalnego, salon fiskalizuje przy realizacji. Karnet: sprzedaż fiskalizuje sklep; Silk nie wystawia paragonu przy sprzedaży ze sklepu."
   },
   "servers": [
     {
@@ -27,6 +27,14 @@
       "description": "Karta klientki salonu po telefonie lub e-mailu z zamówienia."
     },
     {
+      "name": "Usługi",
+      "description": "Zarządzanie cennikiem salonu. Odczyt: zakres `read:services`, zapis: `write:services`, a ceny, warianty i VAT dodatkowo `write:prices`."
+    },
+    {
+      "name": "Grafiki",
+      "description": "Godziny pracy i nieobecności specjalistek. Odczyt: zakres `read:schedules`, zapis: `write:schedules`."
+    },
+    {
       "name": "Rezerwacje",
       "description": "Kalendarz, wolne terminy oraz zapis i zmiana wizyt według reguł panelu salonu. Odczyt: zakres `read:appointments`, zapis: `write:appointments`, a kwoty `write:prices`."
     },
@@ -41,6 +49,10 @@
     {
       "name": "Zamówienia",
       "description": "Wszystko, co Silk utworzył dla zamówienia sklepu."
+    },
+    {
+      "name": "Rozliczenia",
+      "description": "Abonament salonu w Silku, płatności i faktury VAT. Tylko odczyt, zakres `read:billing`."
     }
   ],
   "paths": {
@@ -1156,7 +1168,7 @@
             "name": "to",
             "in": "query",
             "required": true,
-            "description": "Ostatni dzień okna włącznie, `RRRR-MM-DD`, w strefie czasowej salonu. Okno ma najwyżej 31 dni.",
+            "description": "Ostatni dzień okna włącznie, `RRRR-MM-DD`, w strefie czasowej salonu. Najdłuższe okno: kalendarz 31 dni, grafiki 62 dni.",
             "schema": {
               "type": "string",
               "format": "date",
@@ -2163,6 +2175,2549 @@
             "x-error-codes": [
               "client_not_found",
               "appointment_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/appointments/{id}/cancel": {
+      "post": {
+        "operationId": "cancelAppointment",
+        "summary": "Odwołaj wizytę",
+        "description": "Odwołuje jedną wizytę według reguł panelu: zwalnia termin, uruchamia listę oczekujących i wysyła webhook `appointment.cancelled`. Klientka nie dostaje od Silka wiadomości o odwołaniu, tak jak przy odwołaniu w panelu. Odwołania nie da się cofnąć przez API.\n\n`reason` jest obowiązkowy i rozstrzyga, kto odwołuje. `client_cancelled` = rezygnacja klientki: przy późnym odwołaniu zadatek może przepaść albo zostać pomniejszony o opłatę, według zasad salonu. `service_unavailable`, `specialist_changed` i `other` = odwołuje salon: wpłacony zadatek wraca w całości. Nie podawaj `client_cancelled`, jeśli klientka sama nie zrezygnowała.\n\n`cancellation.deposit` podaje decyzję o zadatku. To nie jest potwierdzenie przelewu: zwrot idzie do operatora płatności po zapisie, a jego skutek pokazuje `deposit.status` w `GET /appointments/{id}`. `manual_refund: true` = pieniądze zwraca salon, bo wpłata nie przeszła przez płatności online w Silku. Przed zapisem wyślij to samo żądanie z `Silk-Dry-Run: 1` i pokaż decyzję człowiekowi.\n\n`expected_updated_at` to `updated_at` z ostatniego odczytu: wizyta zmieniona w międzyczasie daje 409 `appointment_changed`. Wizyta już odwołana, zakończona, rozliczona i nieobecność to 409 `appointment_conflict` z powodem w `details.reason`. `note` trafia do historii wizyty i do webhooka, więc nie wpisuj w nim danych klientki.\n\nWizyta spoza listy salonów klucza albo innego konta daje 404 `not_found`. Zakres `write:appointments`.",
+        "tags": [
+          "Rezerwacje"
+        ],
+        "x-silk-access": "appointments:write",
+        "x-required-scope": "write:appointments",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelAppointmentRequest"
+              },
+              "examples": {
+                "cancelAppointment": {
+                  "summary": "Salon odwołuje wizytę",
+                  "value": {
+                    "expected_updated_at": "2026-11-03T10:15:00.000Z",
+                    "reason": "specialist_changed",
+                    "note": "Specjalistka na zwolnieniu"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Odwołaj wizytę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelledAppointment"
+                },
+                "examples": {
+                  "cancelAppointment": {
+                    "summary": "Salon odwołuje wizytę",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000010",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "client_id": "8f1c0000-0000-4000-8000-000000000007",
+                      "status": "cancelled",
+                      "start": "2026-11-10T09:00:00.000Z",
+                      "end": "2026-11-10T10:00:00.000Z",
+                      "notes": "Klientka prosi o późniejszą godzinę",
+                      "items": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000011",
+                          "service_id": "8f1c0000-0000-4000-8000-000000000003",
+                          "service_name": "Manicure hybrydowy",
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "duration_minutes": 60,
+                          "variant": null,
+                          "price_cents": 12000,
+                          "discount": null,
+                          "final_price_cents": 12000
+                        }
+                      ],
+                      "total_cents": 12000,
+                      "deposit": {
+                        "required": false,
+                        "amount_cents": null,
+                        "status": null
+                      },
+                      "created_at": "2026-11-03T10:15:00.000Z",
+                      "updated_at": "2026-11-03T10:15:00.000Z",
+                      "dry_run": false,
+                      "cancellation": {
+                        "reason": "specialist_changed",
+                        "cancelled_by": "salon",
+                        "deposit": {
+                          "outcome": "none",
+                          "paid_cents": 0,
+                          "refund_cents": 0,
+                          "kept_cents": 0,
+                          "manual_refund": false
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `appointment_conflict`, `appointment_changed`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "appointment_conflict",
+              "appointment_changed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/services": {
+      "get": {
+        "operationId": "listManagedServices",
+        "summary": "Usługi salonów",
+        "description": "Pełny cennik salonów, które widzi klucz, także usługi ukryte w rezerwacji online. Ofertę dla sklepu, czyli same usługi widoczne online, daje `GET /locations/{location_id}/services`. Ta sama usługa w dwóch salonach to dwie pozycje z różnymi `id`. Zakres `read:services`.",
+        "tags": [
+          "Usługi"
+        ],
+        "x-silk-access": "services:read",
+        "x-required-scope": "read:services",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "required": false,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "description": "`true` dokłada usługi zarchiwizowane (`archived_at` różne od `null`).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usługi salonów",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedServiceList"
+                },
+                "examples": {
+                  "listManagedServices": {
+                    "summary": "Cennik salonu",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000003",
+                          "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                          "name": "Manicure hybrydowy",
+                          "description": null,
+                          "category": "Paznokcie",
+                          "duration_minutes": 60,
+                          "duration_from_steps": false,
+                          "buffer_before_minutes": 0,
+                          "buffer_after_minutes": 0,
+                          "vat_rate_percent": 23,
+                          "online_visibility": "visible",
+                          "price": {
+                            "mode": "fixed",
+                            "amount_cents": 12000
+                          },
+                          "variants": null,
+                          "archived_at": null
+                        },
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000012",
+                          "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                          "name": "Pedicure klasyczny",
+                          "description": null,
+                          "category": "Stopy",
+                          "duration_minutes": 75,
+                          "duration_from_steps": false,
+                          "buffer_before_minutes": 0,
+                          "buffer_after_minutes": 0,
+                          "vat_rate_percent": 23,
+                          "online_visibility": "visible",
+                          "price": {
+                            "mode": "from",
+                            "min_cents": 19000
+                          },
+                          "variants": null,
+                          "archived_at": null
+                        },
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000004",
+                          "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                          "name": "Strzyżenie damskie",
+                          "description": null,
+                          "category": "Fryzjerstwo",
+                          "duration_minutes": 45,
+                          "duration_from_steps": false,
+                          "buffer_before_minutes": 0,
+                          "buffer_after_minutes": 0,
+                          "vat_rate_percent": 23,
+                          "online_visibility": "visible",
+                          "price": {
+                            "mode": "range",
+                            "min_cents": 10000,
+                            "max_cents": 16000
+                          },
+                          "variants": {
+                            "label": "Długość włosów",
+                            "pricing": "fixed",
+                            "unit": null,
+                            "quantity_label": null,
+                            "quantities": [],
+                            "options": [
+                              {
+                                "id": "krotkie",
+                                "name": "Krótkie",
+                                "price_cents": 10000
+                              },
+                              {
+                                "id": "dlugie",
+                                "name": "Długie",
+                                "price_cents": 16000
+                              }
+                            ]
+                          },
+                          "archived_at": null
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createService",
+        "summary": "Dodaj usługę",
+        "description": "Dodaje usługę w każdym salonie z `location_ids`. Odpowiedź niesie po jednej pozycji na salon, każda z własnym `id`. Wymaga dwóch zakresów, `write:services` i `write:prices`, bo usługa zawsze ma cenę.\n\nPodaj dokładnie jedno z pól `price` i `variants`. Usługa z wariantami dostaje cenę „od” równą najtańszemu wariantowi. `vat_rate_percent` jest obowiązkowe: stawkę podaje salon, nie zgaduj jej.\n\nNowa usługa nie ma przypisanych specjalistek ani sprzętu. Dopóki salon nie przypisze jej w Ustawieniach, nie da się na nią umówić. Usługi nie da się usunąć przez API, więc najpierw wyślij żądanie z `Silk-Dry-Run: 1`.\n\nSalon spoza listy klucza albo innego konta to 404 `not_found` i żadna usługa nie powstaje.",
+        "tags": [
+          "Usługi"
+        ],
+        "x-silk-access": "services:write",
+        "x-required-scope": "write:services",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServiceRequest"
+              },
+              "examples": {
+                "createService": {
+                  "summary": "Nowa usługa w jednym salonie",
+                  "value": {
+                    "location_ids": [
+                      "8f1c0000-0000-4000-8000-000000000001"
+                    ],
+                    "name": "Pedicure klasyczny",
+                    "category": "Stopy",
+                    "duration_minutes": 75,
+                    "vat_rate_percent": 23,
+                    "price": {
+                      "mode": "fixed",
+                      "amount_cents": 18000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dodaj usługę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateServiceResponse"
+                },
+                "examples": {
+                  "createService": {
+                    "summary": "Nowa usługa w jednym salonie",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000012",
+                          "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                          "name": "Pedicure klasyczny",
+                          "description": null,
+                          "category": "Stopy",
+                          "duration_minutes": 75,
+                          "duration_from_steps": false,
+                          "buffer_before_minutes": 0,
+                          "buffer_after_minutes": 0,
+                          "vat_rate_percent": 23,
+                          "online_visibility": "visible",
+                          "price": {
+                            "mode": "fixed",
+                            "amount_cents": 18000
+                          },
+                          "variants": null,
+                          "archived_at": null
+                        }
+                      ],
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `service_rejected`.",
+            "x-error-codes": [
+              "service_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/services/{id}": {
+      "get": {
+        "operationId": "getManagedService",
+        "summary": "Szczegóły usługi",
+        "description": "Jedna usługa jednego salonu, także zarchiwizowana. Zakres `read:services`.",
+        "tags": [
+          "Usługi"
+        ],
+        "x-silk-access": "services:read",
+        "x-required-scope": "read:services",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Szczegóły usługi",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedService"
+                },
+                "examples": {
+                  "getManagedService": {
+                    "summary": "Usługa po zmianie",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000012",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "name": "Pedicure klasyczny",
+                      "description": null,
+                      "category": "Stopy",
+                      "duration_minutes": 75,
+                      "duration_from_steps": false,
+                      "buffer_before_minutes": 0,
+                      "buffer_after_minutes": 0,
+                      "vat_rate_percent": 23,
+                      "online_visibility": "visible",
+                      "price": {
+                        "mode": "from",
+                        "min_cents": 19000
+                      },
+                      "variants": null,
+                      "archived_at": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateService",
+        "summary": "Zmień usługę",
+        "description": "Zmienia usługę w jednym salonie. Reszta sieci zostaje bez zmian, a zmienione pola stają się wartością tego salonu. Umówione wizyty zachowują swoje ceny.\n\nBez zakresu `write:prices` pola `price`, `variants` i `vat_rate_percent` dają 403 `insufficient_scope` z `details.required_scope: \"write:prices\"`.\n\n`variants` zastępuje całą listę, a `null` usuwa warianty. Przekazuj `id` wariantów, które zostają. Cenę usługi z wariantami wyznaczają warianty, więc samo `price` daje 422 `service_rejected` z powodem `price_from_variants`. Pozostałe powody w `details.reason`: `duration_from_steps` (czas wynika z etapów), `service_archived` i `invalid_service_variants`.",
+        "tags": [
+          "Usługi"
+        ],
+        "x-silk-access": "services:write",
+        "x-required-scope": "write:services",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateServiceRequest"
+              },
+              "examples": {
+                "updateService": {
+                  "summary": "Nowa cena usługi",
+                  "value": {
+                    "price": {
+                      "mode": "from",
+                      "min_cents": 19000
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Zmień usługę",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedService"
+                },
+                "examples": {
+                  "updateService": {
+                    "summary": "Nowa cena usługi",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000012",
+                      "location_id": "8f1c0000-0000-4000-8000-000000000001",
+                      "name": "Pedicure klasyczny",
+                      "description": null,
+                      "category": "Stopy",
+                      "duration_minutes": 75,
+                      "duration_from_steps": false,
+                      "buffer_before_minutes": 0,
+                      "buffer_after_minutes": 0,
+                      "vat_rate_percent": 23,
+                      "online_visibility": "visible",
+                      "price": {
+                        "mode": "from",
+                        "min_cents": 19000
+                      },
+                      "variants": null,
+                      "archived_at": null,
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `service_rejected`.",
+            "x-error-codes": [
+              "service_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/locations/{location_id}/schedules": {
+      "get": {
+        "operationId": "listSchedules",
+        "summary": "Grafiki salonu",
+        "description": "Grafik każdej osoby w salonie w oknie najwyżej 62 dni. `days` to godziny obowiązujące danego dnia: wyjątek dzienny (`source: \"override\"`), a bez niego grafik tygodniowy (`weekly`). `none` = brak grafiku, czyli dzień wolny. Godziny są w strefie czasowej salonu. Nie uwzględniają nieobecności z `time_off` ani dni zamknięcia salonu; wolne terminy daje `GET /locations/{location_id}/availability`.\n\nPowodu nieobecności API nie podaje. Zwolnienie lekarskie, urlop na żądanie i okolicznościowy mają `kind: \"absence\"`. Wnioski czekające na decyzję nie są widoczne. Zakres `read:schedules`.",
+        "tags": [
+          "Grafiki"
+        ],
+        "x-silk-access": "schedules:read",
+        "x-required-scope": "read:schedules",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "location_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator salonu z `GET /locations`. Obcy i nieistniejący salon = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "Pierwszy dzień okna, `RRRR-MM-DD`, w strefie czasowej salonu.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Ostatni dzień okna włącznie, `RRRR-MM-DD`, w strefie czasowej salonu. Najdłuższe okno: kalendarz 31 dni, grafiki 62 dni.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grafiki salonu",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleList"
+                },
+                "examples": {
+                  "listSchedules": {
+                    "summary": "Grafik jednego dnia",
+                    "value": {
+                      "data": [
+                        {
+                          "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                          "display_name": "Kasia",
+                          "weekly_schedule": [
+                            {
+                              "day_of_week": 0,
+                              "start_time": null,
+                              "end_time": null,
+                              "is_day_off": true
+                            },
+                            {
+                              "day_of_week": 1,
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false
+                            },
+                            {
+                              "day_of_week": 2,
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false
+                            },
+                            {
+                              "day_of_week": 3,
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false
+                            },
+                            {
+                              "day_of_week": 4,
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false
+                            },
+                            {
+                              "day_of_week": 5,
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false
+                            },
+                            {
+                              "day_of_week": 6,
+                              "start_time": null,
+                              "end_time": null,
+                              "is_day_off": true
+                            }
+                          ],
+                          "days": [
+                            {
+                              "date": "2026-11-10",
+                              "start_time": "09:00",
+                              "end_time": "17:00",
+                              "is_day_off": false,
+                              "source": "weekly"
+                            }
+                          ],
+                          "time_off": [
+                            {
+                              "id": "8f1c0000-0000-4000-8000-000000000013",
+                              "kind": "break",
+                              "starts_at": "2026-11-10T12:30:00.000Z",
+                              "ends_at": "2026-11-10T13:30:00.000Z"
+                            }
+                          ]
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/specialists/{id}/schedule": {
+      "put": {
+        "operationId": "updateWeeklySchedule",
+        "summary": "Ustaw grafik tygodniowy",
+        "description": "Zastępuje cały grafik tygodniowy osoby: podaj wszystkie siedem dni (0 = niedziela). Punktem wyjścia jest `weekly_schedule` z `GET /locations/{location_id}/schedules`. Wyjątki dzienne zostają bez zmian. Nowy grafik obowiązuje od razu i bez daty końca.\n\nJeśli nowe godziny przycięłyby albo usunęły istniejące godziny niedostępności (`kind: \"break\"`, od dziś w przód), odpowiedzią jest 409 `schedule_adjustment_required` ze skutkami w `details.adjustments`, a grafik się nie zmienia. Pokaż je osobie, która decyduje, i ponów z `confirm_unavailability_adjustment: true` oraz nowym `Idempotency-Key`.\n\nWymaga zakresu `write:schedules` i nagłówka `Idempotency-Key`. `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje. Zmiana nie odwołuje ani nie przenosi umówionych wizyt.",
+        "tags": [
+          "Grafiki"
+        ],
+        "x-silk-access": "schedules:write",
+        "x-required-scope": "write:schedules",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWeeklyScheduleRequest"
+              },
+              "examples": {
+                "updateWeeklySchedule": {
+                  "summary": "Grafik od poniedziałku do piątku",
+                  "value": {
+                    "days": [
+                      {
+                        "day_of_week": 0,
+                        "is_day_off": true
+                      },
+                      {
+                        "day_of_week": 1,
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "is_day_off": false
+                      },
+                      {
+                        "day_of_week": 2,
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "is_day_off": false
+                      },
+                      {
+                        "day_of_week": 3,
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "is_day_off": false
+                      },
+                      {
+                        "day_of_week": 4,
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "is_day_off": false
+                      },
+                      {
+                        "day_of_week": 5,
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "is_day_off": false
+                      },
+                      {
+                        "day_of_week": 6,
+                        "is_day_off": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ustaw grafik tygodniowy",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyScheduleResponse"
+                },
+                "examples": {
+                  "updateWeeklySchedule": {
+                    "summary": "Grafik od poniedziałku do piątku",
+                    "value": {
+                      "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                      "weekly_schedule": [
+                        {
+                          "day_of_week": 0,
+                          "start_time": null,
+                          "end_time": null,
+                          "is_day_off": true
+                        },
+                        {
+                          "day_of_week": 1,
+                          "start_time": "09:00",
+                          "end_time": "17:00",
+                          "is_day_off": false
+                        },
+                        {
+                          "day_of_week": 2,
+                          "start_time": "09:00",
+                          "end_time": "17:00",
+                          "is_day_off": false
+                        },
+                        {
+                          "day_of_week": 3,
+                          "start_time": "09:00",
+                          "end_time": "17:00",
+                          "is_day_off": false
+                        },
+                        {
+                          "day_of_week": 4,
+                          "start_time": "09:00",
+                          "end_time": "17:00",
+                          "is_day_off": false
+                        },
+                        {
+                          "day_of_week": 5,
+                          "start_time": "09:00",
+                          "end_time": "17:00",
+                          "is_day_off": false
+                        },
+                        {
+                          "day_of_week": 6,
+                          "start_time": null,
+                          "end_time": null,
+                          "is_day_off": true
+                        }
+                      ],
+                      "adjustments": [],
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `schedule_adjustment_required`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "schedule_adjustment_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/specialists/{id}/schedule/overrides/{date}": {
+      "put": {
+        "operationId": "updateScheduleDay",
+        "summary": "Ustaw godziny jednego dnia",
+        "description": "Wyjątek od grafiku tygodniowego na jeden dzień: inne godziny albo dzień wolny. Kolejne żądanie dla tej samej daty zastępuje poprzednie. Wyjątku nie da się usunąć przez API: ustaw godziny takie jak w grafiku tygodniowym albo usuń go w panelu.\n\nJeśli nowe godziny przycięłyby albo usunęły istniejące godziny niedostępności (`kind: \"break\"`, od dziś w przód), odpowiedzią jest 409 `schedule_adjustment_required` ze skutkami w `details.adjustments`, a grafik się nie zmienia. Pokaż je osobie, która decyduje, i ponów z `confirm_unavailability_adjustment: true` oraz nowym `Idempotency-Key`.\n\nWymaga zakresu `write:schedules` i nagłówka `Idempotency-Key`. `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje. Zmiana nie odwołuje ani nie przenosi umówionych wizyt.",
+        "tags": [
+          "Grafiki"
+        ],
+        "x-silk-access": "schedules:write",
+        "x-required-scope": "write:schedules",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "description": "Dzień, `RRRR-MM-DD`, w strefie czasowej salonu.",
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScheduleDayRequest"
+              },
+              "examples": {
+                "errorScheduleAdjustment": {
+                  "summary": "Krótszy dzień wymaga potwierdzenia",
+                  "value": {
+                    "start_time": "09:00",
+                    "end_time": "12:00",
+                    "is_day_off": false
+                  }
+                },
+                "updateScheduleDay": {
+                  "summary": "Krótszy dzień po potwierdzeniu",
+                  "value": {
+                    "start_time": "09:00",
+                    "end_time": "12:00",
+                    "is_day_off": false,
+                    "confirm_unavailability_adjustment": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ustaw godziny jednego dnia",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDayResponse"
+                },
+                "examples": {
+                  "updateScheduleDay": {
+                    "summary": "Krótszy dzień po potwierdzeniu",
+                    "value": {
+                      "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                      "date": "2026-11-10",
+                      "start_time": "09:00",
+                      "end_time": "12:00",
+                      "is_day_off": false,
+                      "adjustments": [
+                        {
+                          "action": "remove",
+                          "time_off_id": "8f1c0000-0000-4000-8000-000000000013",
+                          "date": "2026-11-10",
+                          "starts_at": "2026-11-10T12:30:00.000Z",
+                          "ends_at": "2026-11-10T13:30:00.000Z",
+                          "new_starts_at": null,
+                          "new_ends_at": null
+                        }
+                      ],
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`, `schedule_adjustment_required`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress",
+              "schedule_adjustment_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "errorScheduleAdjustment": {
+                    "summary": "Krótszy dzień wymaga potwierdzenia",
+                    "value": {
+                      "error": {
+                        "code": "schedule_adjustment_required",
+                        "message": "Nowe godziny pracy przytną albo usuną istniejące godziny niedostępności. Skutki podaje pole details.adjustments. Aby je przyjąć, ponów żądanie z confirm_unavailability_adjustment: true.",
+                        "details": {
+                          "adjustments": [
+                            {
+                              "action": "remove",
+                              "time_off_id": "8f1c0000-0000-4000-8000-000000000013",
+                              "date": "2026-11-10",
+                              "starts_at": "2026-11-10T12:30:00.000Z",
+                              "ends_at": "2026-11-10T13:30:00.000Z",
+                              "new_starts_at": null,
+                              "new_ends_at": null
+                            }
+                          ]
+                        },
+                        "request_id": "req-8f1c0001"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/specialists/{id}/time-off": {
+      "post": {
+        "operationId": "createTimeOff",
+        "summary": "Dodaj nieobecność",
+        "description": "Dodaje zatwierdzoną nieobecność, najdłużej 366 dni. `break` to niedostępność w ciągu jednego dnia pracy i musi mieścić się w godzinach pracy, inaczej 422 `schedule_rejected` z powodem `outside_working_hours`. Pozostałe rodzaje blokują cały podany czas. Zwolnienia lekarskiego, urlopu na żądanie i okolicznościowego nie da się dodać przez API: wpisuje je salon w panelu.\n\nUmówione wizyty zostają bez zmian. Ich identyfikatory podaje `conflicting_appointments`, więc najpierw wyślij żądanie z `Silk-Dry-Run: 1`. Nieobecności nie da się usunąć przez API, robi to salon w panelu.\n\nWymaga zakresu `write:schedules` i nagłówka `Idempotency-Key`. `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje. Zmiana nie odwołuje ani nie przenosi umówionych wizyt.",
+        "tags": [
+          "Grafiki"
+        ],
+        "x-silk-access": "schedules:write",
+        "x-required-scope": "write:schedules",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTimeOffRequest"
+              },
+              "examples": {
+                "createTimeOff": {
+                  "summary": "Godzinna niedostępność w ciągu dnia",
+                  "value": {
+                    "kind": "break",
+                    "starts_at": "2026-11-10T12:00:00.000Z",
+                    "ends_at": "2026-11-10T13:00:00.000Z"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dodaj nieobecność",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOff"
+                },
+                "examples": {
+                  "createTimeOff": {
+                    "summary": "Godzinna niedostępność w ciągu dnia",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000013",
+                      "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                      "kind": "break",
+                      "starts_at": "2026-11-10T12:00:00.000Z",
+                      "ends_at": "2026-11-10T13:00:00.000Z",
+                      "conflicting_appointments": [],
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `schedule_rejected`.",
+            "x-error-codes": [
+              "schedule_rejected"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/specialists/{id}/time-off/{time_off_id}": {
+      "patch": {
+        "operationId": "updateTimeOff",
+        "summary": "Zmień godziny niedostępności",
+        "description": "Zmienia początek i koniec niedostępności w ciągu dnia (`kind: \"break\"`). Dla innych rodzajów odpowiedzią jest 422 `schedule_rejected` z powodem `not_a_break`, bo urlopy zmienia salon w panelu. Nowe godziny muszą mieścić się w godzinach pracy (`outside_working_hours`).\n\nWymaga zakresu `write:schedules` i nagłówka `Idempotency-Key`. `Silk-Dry-Run: 1` wykonuje całą operację i ją wycofuje. Zmiana nie odwołuje ani nie przenosi umówionych wizyt.",
+        "tags": [
+          "Grafiki"
+        ],
+        "x-silk-access": "schedules:write",
+        "x-required-scope": "write:schedules",
+        "x-rate-limit": {
+          "requests": 60,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "time_off_id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator nieobecności z `GET /locations/{location_id}/schedules` albo z odpowiedzi przy dodaniu.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/SilkDryRun"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTimeOffRequest"
+              },
+              "examples": {
+                "updateTimeOff": {
+                  "summary": "Niedostępność przesunięta o pół godziny",
+                  "value": {
+                    "starts_at": "2026-11-10T12:30:00.000Z",
+                    "ends_at": "2026-11-10T13:30:00.000Z"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Zmień godziny niedostępności",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Idempotent-Replay": {
+                "$ref": "#/components/headers/IdempotentReplay"
+              },
+              "Silk-Dry-Run": {
+                "$ref": "#/components/headers/SilkDryRun"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOff"
+                },
+                "examples": {
+                  "updateTimeOff": {
+                    "summary": "Niedostępność przesunięta o pół godziny",
+                    "value": {
+                      "id": "8f1c0000-0000-4000-8000-000000000013",
+                      "specialist_id": "8f1c0000-0000-4000-8000-000000000005",
+                      "kind": "break",
+                      "starts_at": "2026-11-10T12:30:00.000Z",
+                      "ends_at": "2026-11-10T13:30:00.000Z",
+                      "conflicting_appointments": [],
+                      "dry_run": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `idempotency_key_required`.",
+            "x-error-codes": [
+              "invalid_request",
+              "idempotency_key_required"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Konflikt z wcześniejszym zapisem. Kody: `idempotency_key_reused`, `idempotency_in_progress`.",
+            "x-error-codes": [
+              "idempotency_key_reused",
+              "idempotency_in_progress"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Zapytanie poprawne, ale salon nie może go zrealizować. Kody: `schedule_rejected`.",
+            "x-error-codes": [
+              "schedule_rejected"
             ],
             "content": {
               "application/json": {
@@ -3757,6 +6312,723 @@
             "description": "Błąd po stronie Silk. Kody: `internal_error`.",
             "x-error-codes": [
               "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/billing/subscription": {
+      "get": {
+        "operationId": "getBillingSubscription",
+        "summary": "Abonament salonu",
+        "description": "Plan, status, działające dodatki, konta i zużycie SMS oraz e-maili w bieżącym miesiącu. `next_invoice` to podgląd najbliższej płatności, odświeżany co 5 minut. `null` znaczy, że płatności nie będzie albo nie da się jej teraz odczytać. Zakres `read:billing` obejmuje całe konto, więc nie łączy się z kluczem ograniczonym do wybranych salonów.",
+        "tags": [
+          "Rozliczenia"
+        ],
+        "x-silk-access": "billing:read",
+        "x-required-scope": "read:billing",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Abonament salonu",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingSubscription"
+                },
+                "examples": {
+                  "getBillingSubscription": {
+                    "summary": "Abonament i zużycie",
+                    "value": {
+                      "plan": "premium",
+                      "status": "active",
+                      "current_period_end": "2026-11-03T10:15:00.000Z",
+                      "cancel_at_period_end": false,
+                      "trial_ends_at": null,
+                      "addons": {
+                        "website": true,
+                        "client_app": true,
+                        "social_posts": true,
+                        "extra_users": 0
+                      },
+                      "seats": {
+                        "used": 2,
+                        "limit": 4
+                      },
+                      "monthly_usage": {
+                        "sms": {
+                          "recipients_used": 0,
+                          "free_pool_monthly": 100,
+                          "free_remaining": 100,
+                          "paid_remaining": 0,
+                          "charge_net_cents": 0
+                        },
+                        "email": {
+                          "recipients_used": 0,
+                          "free_pool_monthly": 150,
+                          "free_remaining": 150,
+                          "paid_remaining": 0,
+                          "charge_net_cents": 0
+                        }
+                      },
+                      "next_invoice": {
+                        "amount_cents": 24477,
+                        "currency": "PLN",
+                        "charge_at": "2026-11-03T10:15:00.000Z"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/billing/charges": {
+      "get": {
+        "operationId": "listBillingCharges",
+        "summary": "Płatności za abonament",
+        "description": "Płatności od najnowszej. Konto bez płatności, np. w okresie próbnym, ma pustą listę. Adresy `pdf_url` i `hosted_url` otwierają się bez logowania: traktuj je jak dokumenty poufne i nie zapisuj w logach. Dokumentem do księgowania jest faktura z `GET /billing/invoices`. Gdy operator płatności nie odpowiada, odpowiedzią jest 503 `service_unavailable`.",
+        "tags": [
+          "Rozliczenia"
+        ],
+        "x-silk-access": "billing:read",
+        "x-required-scope": "read:billing",
+        "x-rate-limit": {
+          "requests": 30,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Płatności za abonament",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingChargeList"
+                },
+                "examples": {
+                  "listBillingCharges": {
+                    "summary": "Ostatnie płatności",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "in_1SilkPrzyklad",
+                          "number": "SILK-0012",
+                          "status": "paid",
+                          "amount_due_cents": 24477,
+                          "amount_paid_cents": 24477,
+                          "currency": "PLN",
+                          "created_at": "2026-11-03T10:15:00.000Z",
+                          "period_start": "2026-11-03T10:15:00.000Z",
+                          "period_end": "2026-11-03T10:15:00.000Z",
+                          "pdf_url": "https://pay.stripe.com/invoice/przyklad/pdf",
+                          "hosted_url": "https://invoice.stripe.com/i/przyklad"
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/billing/invoices": {
+      "get": {
+        "operationId": "listBillingInvoices",
+        "summary": "Faktury VAT",
+        "description": "Faktury i korekty wystawione salonowi przez Silka, od najnowszej, z numerem KSeF. `charge_id` wskazuje płatność z `GET /billing/charges`, a `corrected_invoice_id` fakturę, której dotyczy korekta.",
+        "tags": [
+          "Rozliczenia"
+        ],
+        "x-silk-access": "billing:read",
+        "x-required-scope": "read:billing",
+        "x-rate-limit": {
+          "requests": 120,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Liczba elementów na stronie (1-100, domyślnie 50).",
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Kursor następnej strony z pola `next_cursor` poprzedniej odpowiedzi. Nieprzezroczysty; zły kursor = 400 `invalid_cursor`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Faktury VAT",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingInvoiceList"
+                },
+                "examples": {
+                  "listBillingInvoices": {
+                    "summary": "Faktury VAT",
+                    "value": {
+                      "data": [
+                        {
+                          "id": "8f1c0000-0000-4000-8000-000000000014",
+                          "number": "FV 12/12/2026",
+                          "type": "invoice",
+                          "corrected_invoice_id": null,
+                          "charge_id": "in_1SilkPrzyklad",
+                          "amount_cents": 24477,
+                          "currency": "PLN",
+                          "issued_at": "2026-11-03T10:15:00.000Z",
+                          "paid_at": "2026-11-03T10:15:00.000Z",
+                          "ksef_status": "accepted",
+                          "ksef_number": "5250000000-20261201-0A1B2C3D4E5F-01",
+                          "pdf_available": true
+                        }
+                      ],
+                      "next_cursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Niepoprawne zapytanie. Kody: `invalid_request`, `invalid_cursor`.",
+            "x-error-codes": [
+              "invalid_request",
+              "invalid_cursor"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Usługa chwilowo niedostępna. Kody: `signature_unavailable`, `service_unavailable`.",
+            "x-error-codes": [
+              "signature_unavailable",
+              "service_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/billing/invoices/{id}/pdf": {
+      "get": {
+        "operationId": "getBillingInvoicePdf",
+        "summary": "Plik PDF faktury",
+        "description": "Odpowiedzią jest plik `application/pdf`, a błędy przychodzą jako JSON. Faktura z `pdf_available: false`, obca i nieistniejąca to ten sam 404. Gdy system fakturujący nie odda pliku, odpowiedzią jest 502 `invoice_pdf_unavailable`: ponów po kilku minutach. Pobieranie trwa do 20 sekund.",
+        "tags": [
+          "Rozliczenia"
+        ],
+        "x-silk-access": "billing:read",
+        "x-required-scope": "read:billing",
+        "x-rate-limit": {
+          "requests": 30,
+          "window": "1 minute"
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SilkTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/SilkNonce"
+          },
+          {
+            "$ref": "#/components/parameters/SilkSignature"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identyfikator zwrócony przy utworzeniu. Obcy, nieistniejący, obiekt innego rodzaju i wizyta salonu spoza listy klucza = ten sam 404.",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plik PDF faktury",
+            "headers": {
+              "Silk-Key-Expires-At": {
+                "$ref": "#/components/headers/SilkKeyExpiresAt"
+              },
+              "Content-Disposition": {
+                "description": "Nazwa pliku.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Brak ważnego klucza API albo podpisu żądania. Kody: `unauthorized`, `signature_required`, `signature_expired`, `signature_invalid`, `signature_replayed`.",
+            "x-error-codes": [
+              "unauthorized",
+              "signature_required",
+              "signature_expired",
+              "signature_invalid",
+              "signature_replayed"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Brak dostępu. Kody: `api_key_required`, `ip_not_allowed`, `insufficient_scope`, `key_owner_not_authorized`, `feature_not_available_on_plan`, `tenant_suspended`.",
+            "x-error-codes": [
+              "api_key_required",
+              "ip_not_allowed",
+              "insufficient_scope",
+              "key_owner_not_authorized",
+              "feature_not_available_on_plan",
+              "tenant_suspended"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nie znaleziono (obcy i nieistniejący zasób bez rozróżnienia). Kody: `not_found`.",
+            "x-error-codes": [
+              "not_found"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Przekroczony limit zapytań. Kody: `rate_limited`.",
+            "x-error-codes": [
+              "rate_limited"
+            ],
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Błąd po stronie Silk. Kody: `internal_error`.",
+            "x-error-codes": [
+              "internal_error"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Zewnętrzny dostawca nie oddał danych. Kody: `invoice_pdf_unavailable`.",
+            "x-error-codes": [
+              "invoice_pdf_unavailable"
             ],
             "content": {
               "application/json": {
@@ -5553,6 +8825,684 @@
         ],
         "additionalProperties": false
       },
+      "CancelAppointmentRequest": {
+        "description": "Treść `POST /appointments/{id}/cancel`: `reason` bez wartości domyślnej, bo `client_cancelled` może oznaczać utratę zadatku.",
+        "type": "object",
+        "properties": {
+          "expected_updated_at": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "client_cancelled",
+              "service_unavailable",
+              "specialist_changed",
+              "other"
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "expected_updated_at",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "CreateServiceRequest": {
+        "description": "Treść `POST /services`: dokładnie jedno z `price` i `variants`. Kwoty w groszach.",
+        "type": "object",
+        "properties": {
+          "location_ids": {
+            "minItems": 1,
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 600
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 600
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "buffer_before_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 600
+          },
+          "buffer_after_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 600
+          },
+          "vat_rate_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "online_visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden",
+              "disabled"
+            ]
+          },
+          "price": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "fixed"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "amount_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "from"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "per_hour"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "range"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  },
+                  "max_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents",
+                  "max_cents"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "variants": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60
+              },
+              "pricing": {
+                "type": "string",
+                "enum": [
+                  "fixed",
+                  "per_unit"
+                ]
+              },
+              "unit": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 10
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "quantity_label": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "quantities": {
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000
+                }
+              },
+              "options": {
+                "minItems": 1,
+                "maxItems": 50,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "price_cents": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 99999999
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "price_cents"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "label",
+              "pricing",
+              "options"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "location_ids",
+          "name",
+          "duration_minutes",
+          "vat_rate_percent"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateServiceRequest": {
+        "description": "Treść `PATCH /services/{id}`: co najmniej jedno pole.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 600
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 600
+          },
+          "buffer_before_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 600
+          },
+          "buffer_after_minutes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 600
+          },
+          "vat_rate_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "online_visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden",
+              "disabled"
+            ]
+          },
+          "price": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "fixed"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "amount_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "from"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "per_hour"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "const": "range"
+                  },
+                  "min_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  },
+                  "max_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 99999999
+                  }
+                },
+                "required": [
+                  "mode",
+                  "min_cents",
+                  "max_cents"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60
+                  },
+                  "pricing": {
+                    "type": "string",
+                    "enum": [
+                      "fixed",
+                      "per_unit"
+                    ]
+                  },
+                  "unit": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 10
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "quantity_label": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 60
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "quantities": {
+                    "maxItems": 30,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 100000
+                    }
+                  },
+                  "options": {
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 100
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 80
+                        },
+                        "price_cents": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 99999999
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "price_cents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "label",
+                  "pricing",
+                  "options"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateWeeklyScheduleRequest": {
+        "description": "Treść `PUT /specialists/{id}/schedule`: siedem różnych dni. Dzień pracy ma obie godziny, dzień wolny żadnej.",
+        "type": "object",
+        "properties": {
+          "days": {
+            "minItems": 7,
+            "maxItems": 7,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day_of_week": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "start_time": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "end_time": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "is_day_off": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "day_of_week",
+                "is_day_off"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "confirm_unavailability_adjustment": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "days"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateScheduleDayRequest": {
+        "description": "Treść `PUT /specialists/{id}/schedule/overrides/{date}`.",
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_day_off": {
+            "type": "boolean"
+          },
+          "confirm_unavailability_adjustment": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "is_day_off"
+        ],
+        "additionalProperties": false
+      },
+      "CreateTimeOffRequest": {
+        "description": "Treść `POST /specialists/{id}/time-off`: chwile z przesunięciem strefy, koniec po początku.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "break",
+              "vacation",
+              "day_off",
+              "training",
+              "absence"
+            ]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "kind",
+          "starts_at",
+          "ends_at"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateTimeOffRequest": {
+        "description": "Treść `PATCH /specialists/{id}/time-off/{time_off_id}`.",
+        "type": "object",
+        "properties": {
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at"
+        ],
+        "additionalProperties": false
+      },
       "VoidFundRequest": {
         "description": "Treść zwrotu: numer zamówienia, z którego powstał obiekt; `reason` domyślnie „Zwrot w sklepie internetowym”.",
         "type": "object",
@@ -6193,6 +10143,982 @@
         ],
         "additionalProperties": false
       },
+      "CancelledAppointment": {
+        "description": "Odwołana wizyta z decyzją o zadatku (`cancellation.deposit`).",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "service_id": {
+                  "type": "string"
+                },
+                "service_name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "specialist_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "duration_minutes": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "variant": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "option_id": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "option_id",
+                        "quantity"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "price_cents": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "discount": {
+                  "anyOf": [
+                    {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "percent"
+                            },
+                            "value": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 100
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "amount"
+                            },
+                            "value": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 99999999
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "final_price_cents": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "service_id",
+                "service_name",
+                "specialist_id",
+                "duration_minutes",
+                "variant",
+                "price_cents",
+                "discount",
+                "final_price_cents"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total_cents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deposit": {
+            "type": "object",
+            "properties": {
+              "required": {
+                "type": "boolean"
+              },
+              "amount_cents": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "required",
+              "amount_cents",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "cancellation": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "client_cancelled",
+                  "service_unavailable",
+                  "specialist_changed",
+                  "other"
+                ]
+              },
+              "cancelled_by": {
+                "type": "string",
+                "enum": [
+                  "client",
+                  "salon"
+                ]
+              },
+              "deposit": {
+                "type": "object",
+                "properties": {
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "refund_full",
+                      "refund_partial",
+                      "forfeit"
+                    ]
+                  },
+                  "paid_cents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "refund_cents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kept_cents": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "manual_refund": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "outcome",
+                  "paid_cents",
+                  "refund_cents",
+                  "kept_cents",
+                  "manual_refund"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "reason",
+              "cancelled_by",
+              "deposit"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "location_id",
+          "client_id",
+          "status",
+          "start",
+          "end",
+          "notes",
+          "items",
+          "total_cents",
+          "deposit",
+          "created_at",
+          "updated_at",
+          "cancellation"
+        ],
+        "additionalProperties": false
+      },
+      "ManagedService": {
+        "description": "Usługa jednego salonu z ceną, wariantami i stawką VAT. `price: null` = salon nie podał ceny.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_from_steps": {
+            "type": "boolean"
+          },
+          "buffer_before_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "buffer_after_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "vat_rate_percent": {
+            "type": "number"
+          },
+          "online_visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden",
+              "disabled"
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "fixed"
+                      },
+                      "amount_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "amount_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "from"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "per_hour"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "range"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      },
+                      "max_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents",
+                      "max_cents"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "pricing": {
+                    "type": "string",
+                    "enum": [
+                      "fixed",
+                      "per_unit"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "quantity_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "quantities": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "price_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "price_cents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "label",
+                  "pricing",
+                  "unit",
+                  "quantity_label",
+                  "quantities",
+                  "options"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "location_id",
+          "name",
+          "description",
+          "category",
+          "duration_minutes",
+          "duration_from_steps",
+          "buffer_before_minutes",
+          "buffer_after_minutes",
+          "vat_rate_percent",
+          "online_visibility",
+          "price",
+          "variants",
+          "archived_at"
+        ],
+        "additionalProperties": false
+      },
+      "ManagedServiceList": {
+        "description": "Strona usług salonów.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManagedService"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "CreateServiceResponse": {
+        "description": "Utworzone usługi, po jednej na salon.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManagedService"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "dry_run"
+        ],
+        "additionalProperties": false
+      },
+      "SpecialistSchedule": {
+        "description": "Grafik osoby: wzorzec tygodnia, godziny w dniach okna i nieobecności bez powodu.",
+        "type": "object",
+        "properties": {
+          "specialist_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "weekly_schedule": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day_of_week": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "start_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "end_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "is_day_off": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "day_of_week",
+                "start_time",
+                "end_time",
+                "is_day_off"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string"
+                },
+                "start_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "end_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "is_day_off": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "weekly",
+                    "override",
+                    "none"
+                  ]
+                }
+              },
+              "required": [
+                "date",
+                "start_time",
+                "end_time",
+                "is_day_off",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "time_off": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "break",
+                    "vacation",
+                    "day_off",
+                    "training",
+                    "absence"
+                  ]
+                },
+                "starts_at": {
+                  "type": "string"
+                },
+                "ends_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "starts_at",
+                "ends_at"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "specialist_id",
+          "display_name",
+          "weekly_schedule",
+          "days",
+          "time_off"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleList": {
+        "description": "Strona grafików salonu.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpecialistSchedule"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleAdjustment": {
+        "description": "Skutek zmiany godzin dla niedostępności: `trim` = przycięta do `new_starts_at` i `new_ends_at`, `remove` = usunięta.",
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "trim",
+              "remove"
+            ]
+          },
+          "time_off_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "new_starts_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "time_off_id",
+          "date",
+          "starts_at",
+          "ends_at",
+          "new_starts_at",
+          "new_ends_at"
+        ],
+        "additionalProperties": false
+      },
+      "WeeklyScheduleResponse": {
+        "description": "Zapisany grafik tygodniowy i zmienione niedostępności.",
+        "type": "object",
+        "properties": {
+          "specialist_id": {
+            "type": "string"
+          },
+          "weekly_schedule": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "day_of_week": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "start_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "end_time": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "is_day_off": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "day_of_week",
+                "start_time",
+                "end_time",
+                "is_day_off"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "adjustments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleAdjustment"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "specialist_id",
+          "weekly_schedule",
+          "adjustments",
+          "dry_run"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduleDayResponse": {
+        "description": "Zapisany wyjątek dzienny i zmienione niedostępności.",
+        "type": "object",
+        "properties": {
+          "specialist_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "start_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_day_off": {
+            "type": "boolean"
+          },
+          "adjustments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduleAdjustment"
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "specialist_id",
+          "date",
+          "start_time",
+          "end_time",
+          "is_day_off",
+          "adjustments",
+          "dry_run"
+        ],
+        "additionalProperties": false
+      },
+      "TimeOff": {
+        "description": "Nieobecność i wizyty, które z nią kolidują. `id: null` tylko w próbie dodania.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "specialist_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "break",
+              "vacation",
+              "day_off",
+              "training",
+              "absence"
+            ]
+          },
+          "starts_at": {
+            "type": "string"
+          },
+          "ends_at": {
+            "type": "string"
+          },
+          "conflicting_appointments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "start"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "specialist_id",
+          "kind",
+          "starts_at",
+          "ends_at",
+          "conflicting_appointments",
+          "dry_run"
+        ],
+        "additionalProperties": false
+      },
       "CalendarEntry": {
         "description": "Wpis kalendarza salonu: wizyta bez notatek, cen i danych osobowych klientki.",
         "type": "object",
@@ -6576,6 +11502,402 @@
         ],
         "additionalProperties": false
       },
+      "BillingSubscription": {
+        "description": "Abonament salonu w Silku: plan, działające dodatki, konta i zużycie SMS oraz e-maili w tym miesiącu.",
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "trial",
+              "active",
+              "past_due",
+              "cancelled",
+              "expired",
+              "incomplete",
+              "incomplete_expired",
+              "none"
+            ]
+          },
+          "current_period_end": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cancel_at_period_end": {
+            "type": "boolean"
+          },
+          "trial_ends_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "addons": {
+            "type": "object",
+            "properties": {
+              "website": {
+                "type": "boolean"
+              },
+              "client_app": {
+                "type": "boolean"
+              },
+              "social_posts": {
+                "type": "boolean"
+              },
+              "extra_users": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "website",
+              "client_app",
+              "social_posts",
+              "extra_users"
+            ],
+            "additionalProperties": false
+          },
+          "seats": {
+            "type": "object",
+            "properties": {
+              "used": {
+                "type": "integer"
+              },
+              "limit": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "used",
+              "limit"
+            ],
+            "additionalProperties": false
+          },
+          "monthly_usage": {
+            "type": "object",
+            "properties": {
+              "sms": {
+                "type": "object",
+                "properties": {
+                  "recipients_used": {
+                    "type": "integer"
+                  },
+                  "free_pool_monthly": {
+                    "type": "integer"
+                  },
+                  "free_remaining": {
+                    "type": "integer"
+                  },
+                  "paid_remaining": {
+                    "type": "integer"
+                  },
+                  "charge_net_cents": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "recipients_used",
+                  "free_pool_monthly",
+                  "free_remaining",
+                  "paid_remaining",
+                  "charge_net_cents"
+                ],
+                "additionalProperties": false
+              },
+              "email": {
+                "type": "object",
+                "properties": {
+                  "recipients_used": {
+                    "type": "integer"
+                  },
+                  "free_pool_monthly": {
+                    "type": "integer"
+                  },
+                  "free_remaining": {
+                    "type": "integer"
+                  },
+                  "paid_remaining": {
+                    "type": "integer"
+                  },
+                  "charge_net_cents": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "recipients_used",
+                  "free_pool_monthly",
+                  "free_remaining",
+                  "paid_remaining",
+                  "charge_net_cents"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "sms",
+              "email"
+            ],
+            "additionalProperties": false
+          },
+          "next_invoice": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "amount_cents": {
+                    "type": "integer"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "charge_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "amount_cents",
+                  "currency",
+                  "charge_at"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "status",
+          "current_period_end",
+          "cancel_at_period_end",
+          "trial_ends_at",
+          "addons",
+          "seats",
+          "monthly_usage",
+          "next_invoice"
+        ],
+        "additionalProperties": false
+      },
+      "BillingCharge": {
+        "description": "Płatność za abonament. Kwoty brutto w najmniejszej jednostce waluty. Adresy `pdf_url` i `hosted_url` otwierają się bez logowania.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "open",
+                  "paid",
+                  "uncollectible",
+                  "void"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_due_cents": {
+            "type": "integer"
+          },
+          "amount_paid_cents": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "period_start": {
+            "type": "string"
+          },
+          "period_end": {
+            "type": "string"
+          },
+          "pdf_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hosted_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "status",
+          "amount_due_cents",
+          "amount_paid_cents",
+          "currency",
+          "created_at",
+          "period_start",
+          "period_end",
+          "pdf_url",
+          "hosted_url"
+        ],
+        "additionalProperties": false
+      },
+      "BillingChargeList": {
+        "description": "Strona płatności, od najnowszej.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingCharge"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "BillingInvoice": {
+        "description": "Faktura VAT albo korekta wystawiona salonowi. `amount_cents` to kwota brutto.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "correction"
+            ]
+          },
+          "corrected_invoice_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "charge_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "amount_cents": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "issued_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paid_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ksef_status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ksef_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pdf_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "type",
+          "corrected_invoice_id",
+          "charge_id",
+          "amount_cents",
+          "currency",
+          "issued_at",
+          "paid_at",
+          "ksef_status",
+          "ksef_number",
+          "pdf_available"
+        ],
+        "additionalProperties": false
+      },
+      "BillingInvoiceList": {
+        "description": "Strona faktur, od najnowszej.",
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillingInvoice"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
       "Error": {
         "description": "Jedyny kształt błędu API. Kody i statusy: `x-error-codes`.",
         "type": "object",
@@ -6622,6 +11944,10 @@
                   "appointment_conflict",
                   "appointment_changed",
                   "appointment_rejected",
+                  "service_rejected",
+                  "schedule_adjustment_required",
+                  "schedule_rejected",
+                  "invoice_pdf_unavailable",
                   "internal_error",
                   "service_unavailable"
                 ]
@@ -6834,6 +12160,26 @@
             "code": "appointment_rejected",
             "status": 422,
             "message": "Salon nie może przyjąć tej rezerwacji. Powód podaje pole details.reason."
+          },
+          {
+            "code": "service_rejected",
+            "status": 422,
+            "message": "Salon nie może zapisać tej usługi. Powód podaje pole details.reason."
+          },
+          {
+            "code": "schedule_adjustment_required",
+            "status": 409,
+            "message": "Nowe godziny pracy przytną albo usuną istniejące godziny niedostępności. Skutki podaje pole details.adjustments. Aby je przyjąć, ponów żądanie z confirm_unavailability_adjustment: true."
+          },
+          {
+            "code": "schedule_rejected",
+            "status": 422,
+            "message": "Salon nie może zapisać tej zmiany w grafiku. Powód podaje pole details.reason."
+          },
+          {
+            "code": "invoice_pdf_unavailable",
+            "status": 502,
+            "message": "Nie udało się pobrać pliku PDF tej faktury. Spróbuj ponownie za kilka minut."
           },
           {
             "code": "internal_error",

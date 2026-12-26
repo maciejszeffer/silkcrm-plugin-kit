@@ -1,4 +1,5 @@
 """Te same przypadki co typescript.test.ts. Uruchamia go tests/contract/other-languages.test.ts."""
+import hashlib
 import json
 import os
 import re
@@ -51,9 +52,12 @@ for item in hooks["cases"]:
     got = code_of(lambda: verify_webhook(hooks["secret"], item["body"].encode(), item["headers"], now=item["now"]), SilkWebhookError)
     check(got == item["error"], item["name"], got)
 fake = SilkClient("silk_live_x", "s")
-fake._send = lambda *_args: (201, {}, '{"id": "v1"}')
+fake._send = lambda *_args: (201, {}, b'{"id": "v1"}')
 got = code_of(lambda: fake.void_voucher("v1", {"external_order_id": "1"}, idempotency_key="k1"), SilkClientError)
 check(got == "dry_run_not_honored", "próba bez potwierdzenia", got)
+fake._send = lambda *_args: (200, {"Content-Type": "text/html"}, b"<html>")
+got = code_of(lambda: fake.get_billing_invoice_pdf("f1"), SilkClientError)
+check(got == "response_invalid", "strona zamiast pliku PDF", got)
 check("tajny" not in repr(SilkClient("silk_live_tajny", "silk_sig_tajny")), "repr")
 
 saved = {}
@@ -74,18 +78,20 @@ for item in cases["calls"]:
     role = item.get("credentials", "shop")
     client = SilkClient(f"silk_sim_{role}", f"silk_sim_sig_{role}", base_url=url, live=item.get("live", False), sleep=sleeps.append)
     method = getattr(client, re.sub("[A-Z]", lambda letter: "_" + letter.group().lower(), item["operation"]))
-    expect, result, got = item["expect"], None, None
+    expect, result, got, details = item["expect"], None, None, {}
     try:
         if "body" in item:
             result = method(*fill(item.get("path", [])), fill(item["body"]), idempotency_key=item["key"])
         else:
             result = method(*fill(item.get("path", [])), **item.get("query", {}))
     except SilkApiError as error:
-        got = ("apiError", error.code)
+        got, details = ("apiError", error.code), error.details
     except SilkClientError as error:
         got = ("clientError", error.code)
     wanted = next(((kind, expect[kind]) for kind in ("apiError", "clientError") if kind in expect), None)
     check(got == wanted, item["name"], got)
+    for path, value in expect.get("details", {}).items():
+        check(at(details, path) == value, f"{item['name']}: {path}", details)
     if "sleeps" in expect:
         check(len(sleeps) == expect["sleeps"], item["name"] + ": przerwy", sleeps)
     if result is None:
@@ -94,6 +100,8 @@ for item in cases["calls"]:
     for field, attribute in (("dryRun", "dry_run"), ("replayed", "replayed")):
         if field in expect:
             check(getattr(result, attribute) == expect[field], f"{item['name']}: {field}", result)
+    if "sha256" in expect:
+        check(hashlib.sha256(result.data).hexdigest() == expect["sha256"], item["name"] + ": plik")
     for path, value in expect.get("data", {}).items():
         check(at(result.data, path) == fill(value), f"{item['name']}: {path}", result.data)
     for name, path in item.get("save", {}).items():

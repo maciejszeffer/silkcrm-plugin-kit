@@ -26,6 +26,7 @@ export type SilkClientOptions = {
   baseUrl?: string;
   /** `false` (domyślnie) = każdy zapis jest próbą bez skutków. */
   live?: boolean;
+  /** Domyślnie 30 s: pobranie faktury PDF trwa do 20 s. */
   timeoutMs?: number;
   /** Łączna liczba wysłań jednego wywołania. */
   maxAttempts?: number;
@@ -59,7 +60,7 @@ export class SilkClient extends SilkOperations {
     this.live = options.live === true;
     this.#apiKey = apiKey;
     this.#signingSecret = signingSecret;
-    this.#timeoutMs = options.timeoutMs ?? 20_000;
+    this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#maxAttempts = Math.max(1, options.maxAttempts ?? 4);
     this.#maxRetryDelayMs = options.maxRetryDelayMs ?? 60_000;
     this.#fetch = options.fetch ?? fetch;
@@ -82,7 +83,7 @@ export class SilkClient extends SilkOperations {
     const path = buildPath(definition.path, definition.query, input);
     // Jedna serializacja: podpisujemy dokładnie te bajty, które wychodzą.
     const body = input.body === undefined ? "" : JSON.stringify(input.body);
-    const headers: Record<string, string> = { accept: "application/json", authorization: `Bearer ${this.#apiKey}` };
+    const headers: Record<string, string> = { accept: definition.binary ? "application/pdf, application/json" : "application/json", authorization: `Bearer ${this.#apiKey}` };
     if (definition.write) {
       if (!isIdempotencyKey(input.idempotencyKey)) {
         throw new SilkClientError("idempotency_key_invalid", "Zapis wymaga klucza idempotencji: 1-255 znaków A-Z a-z 0-9 _ - : . (patrz idempotencyKeyFrom).");
@@ -95,9 +96,9 @@ export class SilkClient extends SilkOperations {
     for (let attempt = 1; ; attempt += 1) {
       const last = attempt >= this.#maxAttempts;
       let response: Response;
-      let text: string;
+      let bytes: Uint8Array;
       try {
-        ({ response, text } = await this.#send(definition.method, path, headers, body));
+        ({ response, bytes } = await this.#send(definition.method, path, headers, body));
       } catch (error) {
         if (error instanceof SilkClientError) throw error;
         // Bez treści wyjątku: biblioteki sieciowe potrafią dołączyć do niej nagłówki.
@@ -110,16 +111,16 @@ export class SilkClient extends SilkOperations {
         if (definition.write && !this.live && response.headers.get("silk-dry-run") !== "1") {
           throw new SilkClientError("dry_run_not_honored", "Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.");
         }
-        return toResult<T>(response, text, definition.write);
+        return definition.binary ? toFile<T>(response, bytes) : toResult<T>(response, bytes, definition.write);
       }
-      const error = toApiError(response, text);
+      const error = toApiError(response, bytes);
       const delay = retryAfterMs(response) ?? backoff(attempt);
       if (last || !RETRYABLE_CODES.has(error.code) || delay > this.#maxRetryDelayMs) throw error;
       await this.#sleep(delay);
     }
   }
 
-  async #send(method: string, path: string, base: Record<string, string>, body: string): Promise<{ response: Response; text: string }> {
+  async #send(method: string, path: string, base: Record<string, string>, body: string): Promise<{ response: Response; bytes: Uint8Array }> {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const nonce = newNonce();
     const response = await this.#fetch(`${this.origin}${path}`, {
@@ -137,7 +138,7 @@ export class SilkClient extends SilkOperations {
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       throw new SilkClientError("redirect_refused", "API odpowiedziało przekierowaniem. Klient nie wysyła klucza pod inny adres.");
     }
-    return { response, text: await response.text() };
+    return { response, bytes: new Uint8Array(await response.arrayBuffer()) };
   }
 }
 
@@ -180,17 +181,17 @@ function buildPath(template: string, allowedQuery: readonly string[], input: Cal
   return `${API_PREFIX}${path}${suffix ? `?${suffix}` : ""}`;
 }
 
-function parseObject(text: string): Record<string, unknown> | null {
+function parseObject(bytes: Uint8Array): Record<string, unknown> | null {
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
   } catch {
     return null;
   }
 }
 
-function toResult<T>(response: Response, text: string, write: boolean): SilkResult<T> {
-  const data = parseObject(text);
+function toResult<T>(response: Response, bytes: Uint8Array, write: boolean): SilkResult<T> {
+  const data = parseObject(bytes);
   if (!data) throw new SilkClientError("response_invalid", "Odpowiedź API nie jest obiektem JSON.");
   // Pole w treści rozstrzyga: powtórka prawdziwego zapisu ma nagłówek próby, ale `dry_run: false`.
   const dryRun = typeof data.dry_run === "boolean" ? data.dry_run : write && response.headers.get("silk-dry-run") === "1";
@@ -203,8 +204,16 @@ function toResult<T>(response: Response, text: string, write: boolean): SilkResu
   };
 }
 
-function toApiError(response: Response, text: string): SilkApiError {
-  const error = parseObject(text)?.error as { code?: unknown; message?: unknown; details?: unknown; request_id?: unknown } | undefined;
+function toFile<T>(response: Response, bytes: Uint8Array): SilkResult<T> {
+  // Strona błędu pośrednika z kodem 200 nie może zostać zapisana jako faktura.
+  if (!(response.headers.get("content-type") ?? "").toLowerCase().startsWith("application/pdf")) {
+    throw new SilkClientError("response_invalid", "Odpowiedź API nie jest plikiem PDF.");
+  }
+  return { status: response.status, data: bytes as T, dryRun: false, replayed: false, keyExpiresAt: response.headers.get("silk-key-expires-at") };
+}
+
+function toApiError(response: Response, bytes: Uint8Array): SilkApiError {
+  const error = parseObject(bytes)?.error as { code?: unknown; message?: unknown; details?: unknown; request_id?: unknown } | undefined;
   return new SilkApiError({
     status: response.status,
     code: typeof error?.code === "string" ? error.code : "unexpected_response",

@@ -55,6 +55,9 @@ foreach ($cases['webhooks']['cases'] as $item) {
     check($got === $item['error'], $item['name'], $got);
 }
 $bezPotwierdzenia = new Client('silk_live_x', 's', transport: static fn (): array => ['status' => 201, 'headers' => [], 'body' => '{"id":"v1"}']);
+$nieplik = new Client('silk_live_x', 's', transport: static fn (): array => ['status' => 200, 'headers' => ['Content-Type' => 'text/html'], 'body' => '<html>']);
+$got = codeOf(static fn () => $nieplik->getBillingInvoicePdf('f1'));
+check($got === 'response_invalid', 'strona zamiast pliku PDF', $got);
 $got = codeOf(static fn () => $bezPotwierdzenia->voidVoucher('v1', ['external_order_id' => '1'], 'k1'));
 check($got === 'dry_run_not_honored', 'próba bez potwierdzenia', $got);
 check(!str_contains(print_r(new Client('silk_live_tajny', 'silk_sig_tajny'), true), 'tajny'), 'print_r');
@@ -83,15 +86,20 @@ foreach ($cases['calls'] as $item) {
     }
     $expect = $item['expect'];
     $result = $got = null;
+    $details = [];
     try {
         $result = $client->{$item['operation']}(...$args);
     } catch (SilkApiException $error) {
         $got = ['apiError', $error->errorCode];
+        $details = $error->details;
     } catch (SilkClientException $error) {
         $got = ['clientError', $error->errorCode];
     }
     $wanted = isset($expect['apiError']) ? ['apiError', $expect['apiError']] : (isset($expect['clientError']) ? ['clientError', $expect['clientError']] : null);
     check($got === $wanted, $item['name'], $got);
+    foreach ($expect['details'] ?? [] as $path => $value) {
+        check(at($details, $path) === $value, "{$item['name']}: {$path}", $details);
+    }
     if (isset($expect['sleeps'])) {
         check($sleeps === $expect['sleeps'], "{$item['name']}: przerwy", $sleeps);
     }
@@ -103,6 +111,9 @@ foreach ($cases['calls'] as $item) {
         if (isset($expect[$field])) {
             check($result->$field === $expect[$field], "{$item['name']}: {$field}");
         }
+    }
+    if (isset($expect['sha256'])) {
+        check(hash('sha256', $result->data) === $expect['sha256'], "{$item['name']}: plik");
     }
     foreach ($expect['data'] ?? [] as $path => $value) {
         check(at($result->data, $path) === $fill($value), "{$item['name']}: {$path}", $result->data);

@@ -1,27 +1,17 @@
 /**
  * Stan udawanego salonu. Startuje z przykładów w `spec/openapi.json` i trzyma wszystko w pamięci.
- * To NIE są reguły prawdziwego salonu: brak tu grafików, kolizji, czarnej listy i limitów planu.
+ * To NIE są reguły prawdziwego salonu: brak tu kolizji, zasad zadatku, czarnej listy i limitów planu.
  */
 import { randomUUID } from "node:crypto";
 import type { OpenApi, Operation } from "../tools/spec.ts";
-
-type Json = Record<string, unknown>;
-
-export class SimError extends Error {
-  readonly code: string;
-  readonly details: Json | undefined;
-  constructor(code: string, details?: Json) {
-    super(code);
-    this.code = code;
-    this.details = details;
-  }
-}
+import { exactlyOne, SimError, type Json } from "./errors.ts";
+import { dateWindow, localClock, ScheduleBook } from "./schedules.ts";
+import { ServiceBook } from "./services.ts";
 
 const VOUCHER_MIN = 5_000;
 const VOUCHER_MAX = 50_000;
 const CALENDAR_MAX_DAYS = 31;
-const DAY_MS = 86_400_000;
-/** Godziny (UTC), o których symulator proponuje wizytę. Prawdziwy salon liczy grafik, sprzęt i godziny otwarcia. */
+/** Godziny (UTC), o których symulator proponuje wizytę. Prawdziwy salon liczy też sprzęt i godziny otwarcia. */
 const SLOT_HOURS = [9, 10, 11, 12, 13, 14];
 
 function example(operation: Operation): Json {
@@ -31,11 +21,11 @@ function example(operation: Operation): Json {
   return structuredClone(value) as Json;
 }
 
-const exactlyOne = (body: Json, fields: string[]) => {
-  if (fields.filter((field) => body[field] !== undefined).length !== 1) {
-    throw new SimError("invalid_request", { issues: [`podaj dokładnie jedno z: ${fields.join(", ")}`] });
-  }
-};
+/** Najmniejszy PDF z bajtami spoza UTF-8: klient, który potraktuje plik jak tekst, zepsuje go. */
+const SAMPLE_PDF = Buffer.concat([
+  Buffer.from("%PDF-1.4\n%"), Buffer.from([0xe2, 0xe3, 0xcf, 0xd3]),
+  Buffer.from("\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"),
+]);
 
 type Fund = { kind: "vouchers" | "passes"; shop: string; line: string | null; data: Json };
 
@@ -45,21 +35,32 @@ export class Salon {
   #clients = new Map<string, string>();
   #funds: Fund[] = [];
   #appointments = new Map<string, Json>();
+  readonly #services: ServiceBook;
+  readonly #schedules: ScheduleBook;
 
   constructor(spec: OpenApi, operations: Operation[]) {
     this.#spec = spec;
     this.#operations = new Map(operations.map((operation) => [operation.id, operation]));
     const booked = this.#example("getAppointment");
     this.#appointments.set(String(booked.id), booked);
+    this.#services = new ServiceBook(this.#example("listManagedServices").data as Json[]);
+    const [location] = this.#example("listLocations").data as Json[];
+    this.#schedules = new ScheduleBook(this.#example("listSchedules").data as Json[], String(location?.timezone));
   }
 
   /** Wykonuje operację. Dla próby stan wraca do punktu wyjścia, a nowe obiekty mają `id: null`. */
   run(operation: Operation, path: Record<string, string>, query: URLSearchParams, body: Json, dryRun: boolean): Json {
-    const before = structuredClone({ clients: this.#clients, funds: this.#funds, appointments: this.#appointments });
+    const before = structuredClone({
+      clients: this.#clients, funds: this.#funds, appointments: this.#appointments,
+      services: this.#services.services, people: this.#schedules.people, timeOff: this.#schedules.timeOff,
+    });
     const restore = () => {
       this.#clients = before.clients;
       this.#funds = before.funds;
       this.#appointments = before.appointments;
+      this.#services.services = before.services;
+      this.#schedules.people = before.people;
+      this.#schedules.timeOff = before.timeOff;
     };
     try {
       const result = this.#execute(operation, path, query, body);
@@ -79,6 +80,7 @@ export class Salon {
 
   /** W próbie nowe obiekty nie mają jeszcze identyfikatora. */
   static hideNewIds(operation: Operation, result: Json): Json {
+    if (operation.id === "createTimeOff") return { ...result, id: null };
     if (operation.id === "resolveClient") return result.created ? { ...result, client_id: null } : result;
     if (operation.id === "createVoucher" || operation.id === "createPass") {
       return { ...result, id: null, created_at: null, ...(operation.id === "createPass" ? { expires_at: null } : {}) };
@@ -96,6 +98,8 @@ export class Salon {
   #execute(operation: Operation, path: Record<string, string>, query: URLSearchParams, body: Json): Json {
     switch (operation.id) {
       case "listServices":
+        this.#location(path.location_id);
+        return { data: this.#services.offer(path.location_id), next_cursor: null };
       case "listSpecialists":
         this.#location(path.location_id);
         return example(operation);
@@ -127,6 +131,31 @@ export class Salon {
         return this.#createAppointment(body);
       case "updateAppointment":
         return this.#updateAppointment(path.id ?? "", body);
+      case "cancelAppointment":
+        return this.#cancelAppointment(path.id ?? "", body);
+      case "listManagedServices":
+        if (query.has("location_id")) this.#location(query.get("location_id"));
+        return this.#services.list(query.get("location_id"), query.get("include_archived") === "true");
+      case "getManagedService":
+        return structuredClone(this.#services.get(path.id));
+      case "createService":
+        for (const id of body.location_ids as string[]) this.#location(id);
+        return this.#services.create(body);
+      case "updateService":
+        return this.#services.update(path.id, body);
+      case "listSchedules":
+        this.#location(path.location_id);
+        return this.#schedules.list(query);
+      case "updateWeeklySchedule":
+        return this.#schedules.setWeek(path.id ?? "", body);
+      case "updateScheduleDay":
+        return this.#schedules.setDay(path.id ?? "", path.date ?? "", body);
+      case "createTimeOff":
+        return this.#withConflicts(this.#schedules.addTimeOff(path.id ?? "", body));
+      case "updateTimeOff":
+        return this.#withConflicts(this.#schedules.moveTimeOff(path.id ?? "", path.time_off_id ?? "", body));
+      case "listBillingInvoices":
+        return { ...example(operation), data: this.#invoices() };
       default:
         // Nowa operacja po `sync-spec` działa od razu: odpowiada przykładem ze specyfikacji.
         return example(operation);
@@ -148,15 +177,11 @@ export class Salon {
   /** Wpis kalendarza nie niesie notatek, cen ani zadatku. Dzień liczymy w strefie salonu, jak produkcja. */
   #calendar(locationId: string | undefined, query: URLSearchParams): Json {
     const timeZone = String(this.#location(locationId).timezone);
-    const from = query.get("from") ?? "";
-    const to = query.get("to") ?? "";
-    if (from > to) throw new SimError("invalid_request", { field: "to", reason: "to_before_from" });
-    if ((Date.parse(to) - Date.parse(from)) / DAY_MS >= CALENDAR_MAX_DAYS) throw new SimError("invalid_request", { field: "to", max_days: CALENDAR_MAX_DAYS });
-    const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const { from, to } = dateWindow(query, CALENDAR_MAX_DAYS);
     const data = [...this.#appointments.values()]
       .filter((item) => item.location_id === locationId)
       .filter((item) => {
-        const date = day.format(new Date(String(item.start)));
+        const { date } = localClock(String(item.start), timeZone);
         return date >= from && date <= to;
       })
       .sort((a, b) => String(a.start).localeCompare(String(b.start)))
@@ -168,20 +193,44 @@ export class Salon {
     return { data, next_cursor: null };
   }
 
-  /** Stałe godziny minus wizyty zapisane w symulatorze: po zapisie termin znika, jak w salonie. */
+  /** Wizyty osoby, które nachodzą na podany czas. Odwołane terminu nie zajmują. */
+  #overlapping(specialistId: unknown, start: number, end: number): Json[] {
+    return [...this.#appointments.values()].filter((item) => item.status !== "cancelled"
+      && Date.parse(String(item.start)) < end && Date.parse(String(item.end)) > start
+      && (item.items as Json[]).some((line) => line.specialist_id === specialistId));
+  }
+
+  /** Nieobecność nie rusza umówionych wizyt, tylko wymienia te, z którymi koliduje. */
+  #withConflicts(timeOff: { specialist_id: string; starts_at: string; ends_at: string }): Json {
+    const conflicts = this.#overlapping(timeOff.specialist_id, Date.parse(timeOff.starts_at), Date.parse(timeOff.ends_at));
+    return { ...timeOff, conflicting_appointments: conflicts.map(({ id, start }) => ({ id, start })) };
+  }
+
+  /** Faktura z przykładu i druga bez pliku: jej PDF to 404. */
+  #invoices(): Json[] {
+    const invoices = this.#example("listBillingInvoices").data as Json[];
+    return [...invoices, { ...invoices[0], id: "8f1c0000-0000-4000-8000-0000000000fe", number: "FV 13/12/2026", pdf_available: false }];
+  }
+
+  invoicePdf(id: string | undefined): Buffer {
+    if (!this.#invoices().find((item) => item.id === id)?.pdf_available) throw new SimError("not_found");
+    return SAMPLE_PDF;
+  }
+
+  /** Stałe godziny w grafiku osoby, minus jej nieobecności i wizyty: po zapisie termin znika, jak w salonie. */
   #availability(locationId: string | undefined, query: URLSearchParams): Json {
     this.#location(locationId);
-    const service = (this.#example("listServices").data as Json[]).find((item) => item.id === query.get("service_id"));
+    const service = this.#services.offer(locationId).find((item) => item.id === query.get("service_id"));
     if (!service) throw new SimError("not_found");
     const wanted = query.get("specialist_id");
     const specialists = (this.#example("listSpecialists").data as Json[])
       .filter((item) => (item.service_ids as string[]).includes(String(service.id)) && (!wanted || item.id === wanted));
-    const busy = (specialistId: unknown, start: number, end: number) => [...this.#appointments.values()].some((item) =>
-      Date.parse(String(item.start)) < end && Date.parse(String(item.end)) > start && (item.items as Json[]).some((line) => line.specialist_id === specialistId));
+    const isFree = (id: string, start: number, end: number) =>
+      this.#schedules.isWorking(id, start, end) && !this.#schedules.isAbsent(id, start, end) && !this.#overlapping(id, start, end).length;
     const data = SLOT_HOURS.flatMap((hour) => {
       const start = Date.parse(`${query.get("date")}T00:00:00.000Z`) + hour * 3_600_000;
       const end = start + Number(service.duration_minutes) * 60_000;
-      const free = specialists.find((item) => !busy(item.id, start, end));
+      const free = specialists.find((item) => isFree(String(item.id), start, end));
       return free ? [{ start: new Date(start).toISOString(), end: new Date(end).toISOString(), specialist_id: free.id, specialist_name: free.display_name }] : [];
     });
     return { data };
@@ -278,7 +327,7 @@ export class Salon {
 
   #createAppointment(body: Json): Json {
     this.#location(body.location_id);
-    const services = this.#example("listServices").data as Json[];
+    const services = this.#services.offer(body.location_id);
     let minutes = 0;
     const items = (body.items as Json[]).map((item) => {
       const service = services.find((candidate) => candidate.id === item.service_id);
@@ -311,7 +360,7 @@ export class Salon {
 
   #updateAppointment(id: string, body: Json): Json {
     const current = this.#appointment(id);
-    if (body.expected_updated_at !== current.updated_at) throw new SimError("appointment_changed");
+    this.#requireOpen(current, body);
     const next = { ...current };
     if (body.start) {
       const length = Date.parse(String(current.end)) - Date.parse(String(current.start));
@@ -320,9 +369,32 @@ export class Salon {
     }
     if (body.notes !== undefined) next.notes = body.notes;
     if (body.client_id !== undefined) next.client_id = body.client_id;
-    next.updated_at = new Date(Math.max(Date.now(), Date.parse(String(current.updated_at)) + 1)).toISOString();
-    this.#appointments.set(id, next);
-    return structuredClone(next);
+    return this.#saveAppointment(id, next);
+  }
+
+  /** Symulator nie liczy zasad zadatku: każda wizyta jest bez wpłaty, więc decyzja to zawsze `none`. */
+  #cancelAppointment(id: string, body: Json): Json {
+    const current = this.#appointment(id);
+    this.#requireOpen(current, body);
+    return {
+      ...this.#saveAppointment(id, { ...current, status: "cancelled" }),
+      cancellation: {
+        reason: body.reason,
+        cancelled_by: body.reason === "client_cancelled" ? "client" : "salon",
+        deposit: { outcome: "none", paid_cents: 0, refund_cents: 0, kept_cents: 0, manual_refund: false },
+      },
+    };
+  }
+
+  #requireOpen(appointment: Json, body: Json): void {
+    if (appointment.status === "cancelled") throw new SimError("appointment_conflict", { reason: "already_cancelled", status: "cancelled" });
+    if (body.expected_updated_at !== appointment.updated_at) throw new SimError("appointment_changed");
+  }
+
+  #saveAppointment(id: string, next: Json): Json {
+    const saved = { ...next, updated_at: new Date(Math.max(Date.now(), Date.parse(String(next.updated_at)) + 1)).toISOString() };
+    this.#appointments.set(id, saved);
+    return structuredClone(saved);
   }
 
   get spec(): OpenApi {

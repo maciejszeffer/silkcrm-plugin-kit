@@ -31,7 +31,8 @@ _RETRYABLE_CODES = {"rate_limited", "signature_unavailable", "service_unavailabl
 @dataclass(frozen=True)
 class SilkResult:
     status: int
-    data: dict
+    #: Słownik z odpowiedzi JSON; dla pliku PDF bajty (`bytes`).
+    data: Any
     #: True = próba: Silk niczego nie zapisał.
     dry_run: bool
     #: True = powtórka wcześniejszej odpowiedzi dla tego samego klucza idempotencji.
@@ -46,7 +47,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class SilkClient(Operations):
     def __init__(self, api_key: str, signing_secret: str, *, base_url: str = PRODUCTION_ORIGIN, live: bool = False,
-                 timeout: float = 20.0, max_attempts: int = 4, max_retry_delay: float = 60.0,
+                 timeout: float = 30.0, max_attempts: int = 4, max_retry_delay: float = 60.0,
                  sleep: Callable[[float], None] = time.sleep) -> None:
         if not api_key or not signing_secret:
             raise SilkClientError("config_missing_credentials",
@@ -55,7 +56,7 @@ class SilkClient(Operations):
         self.live = live is True
         self.__api_key = api_key
         self.__signing_secret = signing_secret
-        self._timeout = timeout
+        self._timeout = timeout  # domyślnie 30 s: pobranie faktury PDF trwa do 20 s
         self._max_attempts = max(1, max_attempts)
         self._max_retry_delay = max_retry_delay
         self._sleep = sleep
@@ -83,7 +84,8 @@ class SilkClient(Operations):
         full_path = _build_path(definition["path"], definition["query"], path, query or {})
         # Jedna serializacja: podpisujemy dokładnie te bajty, które wychodzą.
         raw = b"" if body is None else json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
-        headers = {"Accept": "application/json", "Authorization": f"Bearer {self.__api_key}",
+        headers = {"Accept": "application/pdf, application/json" if definition["binary"] else "application/json",
+                   "Authorization": f"Bearer {self.__api_key}",
                    "User-Agent": "silkcrm-plugin-kit-python"}
         if definition["write"]:
             if not is_idempotency_key(idempotency_key):
@@ -98,7 +100,7 @@ class SilkClient(Operations):
         while True:
             last = attempt >= self._max_attempts
             try:
-                status, response_headers, text = self._send(definition["method"], full_path, headers, raw)
+                status, response_headers, content = self._send(definition["method"], full_path, headers, raw)
             except (OSError, http.client.HTTPException) as error:
                 if last:
                     raise SilkClientError(
@@ -112,11 +114,13 @@ class SilkClient(Operations):
                 # Nagłówek próby nie wchodzi do podpisu, więc pośrednik może go zgubić. Nie udajemy wtedy, że wszystko gra.
                 if definition["write"] and not self.live and response_headers.get("Silk-Dry-Run") != "1":
                     raise SilkClientError("dry_run_not_honored", "Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.")
-                return _to_result(status, response_headers, text, definition["write"])
+                if definition["binary"]:
+                    return _to_file(status, response_headers, content)
+                return _to_result(status, response_headers, content, definition["write"])
             if 300 <= status < 400:
                 raise SilkClientError("redirect_refused",
                                       "API odpowiedziało przekierowaniem. Klient nie wysyła klucza pod inny adres.")
-            api_error = _to_api_error(status, text)
+            api_error = _to_api_error(status, content)
             retry_after = response_headers.get("Retry-After") or ""
             delay = float(retry_after) if re.fullmatch(r"[0-9]+", retry_after) else _backoff(attempt)
             if last or api_error.code not in _RETRYABLE_CODES or delay > self._max_retry_delay:
@@ -132,10 +136,10 @@ class SilkClient(Operations):
         request = urllib.request.Request(self.origin + path, data=body or None, headers=headers, method=method)
         try:
             with self._opener.open(request, timeout=self._timeout) as response:
-                return response.status, response.headers, response.read().decode("utf-8", "replace")
+                return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
             with error:
-                return error.code, error.headers, error.read().decode("utf-8", "replace")
+                return error.code, error.headers, error.read()
 
 
 def _checked_origin(base_url: str, api_key: str) -> str:
@@ -174,16 +178,16 @@ def _build_path(template: str, allowed_query: tuple, path: dict, query: dict) ->
     return f"{_API_PREFIX}{result}" + (f"?{suffix}" if suffix else "")
 
 
-def _parse_object(text: str) -> "dict | None":
+def _parse_object(content: bytes) -> "dict | None":
     try:
-        value = json.loads(text)
+        value = json.loads(content.decode("utf-8", "replace"))
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
 
 
-def _to_result(status: int, headers: Any, text: str, write: bool) -> SilkResult:
-    data = _parse_object(text)
+def _to_result(status: int, headers: Any, content: bytes, write: bool) -> SilkResult:
+    data = _parse_object(content)
     if data is None:
         raise SilkClientError("response_invalid", "Odpowiedź API nie jest obiektem JSON.")
     flag = data.get("dry_run")
@@ -192,8 +196,15 @@ def _to_result(status: int, headers: Any, text: str, write: bool) -> SilkResult:
                       headers.get("Silk-Key-Expires-At"))
 
 
-def _to_api_error(status: int, text: str) -> SilkApiError:
-    error = (_parse_object(text) or {}).get("error")
+def _to_file(status: int, headers: Any, content: bytes) -> SilkResult:
+    # Strona błędu pośrednika z kodem 200 nie może zostać zapisana jako faktura.
+    if not (headers.get("Content-Type") or "").lower().startswith("application/pdf"):
+        raise SilkClientError("response_invalid", "Odpowiedź API nie jest plikiem PDF.")
+    return SilkResult(status, content, False, False, headers.get("Silk-Key-Expires-At"))
+
+
+def _to_api_error(status: int, content: bytes) -> SilkApiError:
+    error = (_parse_object(content) or {}).get("error")
     error = error if isinstance(error, dict) else {}
     details = error.get("details")
     return SilkApiError(status, str(error.get("code") or "unexpected_response"),
