@@ -15,10 +15,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { isMain } from "../tools/is-main.ts";
 import { listOperations, loadSpec, type Operation } from "../tools/spec.ts";
-import { Salon, SimError } from "./salon.ts";
+import { SimError, type Json } from "./errors.ts";
+import { Salon } from "./salon.ts";
+import { touchesPrices } from "./services.ts";
 import { validate } from "./validate.ts";
 
-type Json = Record<string, unknown>;
 type SimKey = { key: string; secret: string; scopes: string[]; note: string };
 
 /** Klucze zmyślone na potrzeby symulatora. Produkcja ich nie zna. */
@@ -26,6 +27,9 @@ export const SIM_KEYS: readonly SimKey[] = [
   { key: "silk_sim_shop", secret: "silk_sim_sig_shop", scopes: ["read:*", "write:commerce"], note: "sklep: odczyt, vouchery, karnety" },
   { key: "silk_sim_booking", secret: "silk_sim_sig_booking", scopes: ["read:*", "read:appointments", "write:appointments"], note: "rezerwacje: kalendarz, wolne terminy, zapis wizyt" },
   { key: "silk_sim_readonly", secret: "silk_sim_sig_readonly", scopes: ["read:*"], note: "tylko odczyt oferty i zamówień" },
+  { key: "silk_sim_manager", secret: "silk_sim_sig_manager", scopes: ["read:*", "read:services", "write:services", "write:prices", "read:schedules", "write:schedules"], note: "zarządzanie: usługi z cenami, grafiki" },
+  { key: "silk_sim_editor", secret: "silk_sim_sig_editor", scopes: ["read:services", "write:services"], note: "usługi bez prawa do cen" },
+  { key: "silk_sim_billing", secret: "silk_sim_sig_billing", scopes: ["read:billing"], note: "abonament, płatności i faktury" },
 ];
 export const SIM_WEBHOOK_SECRET = "silk-sim-webhook-secret";
 
@@ -103,7 +107,7 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     return key;
   }
 
-  function handleApi(request: IncomingMessage, rawBody: Buffer, url: URL): { status: number; body: Json; headers: Record<string, string> } {
+  function handleApi(request: IncomingMessage, rawBody: Buffer, url: URL): { status: number; body: Json | Buffer; headers: Record<string, string> } {
     const matched = matchOperation(request.method ?? "", url.pathname.slice(PREFIX.length));
     if (!matched) throw new SimError("not_found", { hint: "Tej operacji nie ma w spec/openapi.json." });
     const { operation, params } = matched;
@@ -121,6 +125,9 @@ export async function startSimulator(port = 0): Promise<Simulator> {
         return validate(spec, schema, schema.type === "integer" ? Number(value) : value, name);
       });
       if (issues.length) throw new SimError("invalid_request", { issues });
+      if (operation.id === "getBillingInvoicePdf") {
+        return { status: 200, body: salon.invoicePdf(params.id), headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="faktura.pdf"' } };
+      }
       return { status: 200, body: salon.run(operation, params, url.searchParams, {}, false), headers: {} };
     }
 
@@ -132,6 +139,10 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     }
     const issues = operation.requestSchema ? validate(spec, { $ref: `#/components/schemas/${operation.requestSchema}` }, body) : [];
     if (issues.length) throw new SimError("invalid_request", { issues });
+    // Usługa zawsze ma cenę, więc jej dodanie wymaga obu zakresów.
+    if ((operation.id === "createService" || operation.id === "updateService") && touchesPrices(body) && !key.scopes.includes("write:prices")) {
+      throw new SimError("insufficient_scope", { required_scope: "write:prices" });
+    }
     const flag = header(request, "silk-dry-run");
     if (flag !== undefined && flag !== "0" && flag !== "1") throw new SimError("invalid_request", { issues: ["Silk-Dry-Run: 0 albo 1"] });
     const dryRun = flag === "1";
@@ -174,8 +185,8 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     return { delivery_id: delivery, status: response.status };
   }
 
-  function reply(response: ServerResponse, status: number, body: Json, headers: Record<string, string> = {}): void {
-    response.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers }).end(JSON.stringify(body));
+  function reply(response: ServerResponse, status: number, body: Json | Buffer, headers: Record<string, string> = {}): void {
+    response.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers }).end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {

@@ -31,7 +31,7 @@ export type RawOperation = {
   summary: string;
   parameters?: Parameter[];
   requestBody?: { content: { "application/json": Media } };
-  responses: Record<string, { content?: { "application/json"?: Media } }>;
+  responses: Record<string, { content?: { "application/json"?: Media; "application/pdf"?: { schema: Schema } } }>;
   "x-required-scope"?: string;
   /** Zakresy, które także otwierają operację, np. lista salonów dla klucza rezerwacji. */
   "x-also-allowed-scopes"?: string[];
@@ -57,7 +57,8 @@ export type Operation = {
   pathParams: string[];
   queryParams: Array<{ name: string; required: boolean; schema: Schema }>;
   requestSchema: string | null;
-  responseSchema: string;
+  /** `null` = odpowiedzią jest plik PDF, nie JSON. */
+  responseSchema: string | null;
   raw: RawOperation;
 };
 
@@ -157,7 +158,7 @@ export function listOperations(spec: OpenApi): Operation[] {
         pathParams: [...path.matchAll(/\{([a-z_]+)\}/g)].map((match) => match[1] ?? ""),
         queryParams: parameters.filter((item) => item.in === "query").map(({ name, required, schema }) => ({ name, required: required === true, schema })),
         requestSchema: raw.requestBody ? refName(raw.requestBody.content["application/json"].schema, raw.operationId) : null,
-        responseSchema: refName(success?.content?.["application/json"]?.schema, raw.operationId),
+        responseSchema: success?.content?.["application/pdf"] ? null : refName(success?.content?.["application/json"]?.schema, raw.operationId),
         raw,
       });
     }

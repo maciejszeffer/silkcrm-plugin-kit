@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inspect } from "node:util";
 import { SilkApiError, SilkClient, SilkClientError, SilkWebhookError, idempotencyKeyFrom, signRequest, verifyWebhook } from "../../clients/typescript/index.ts";
 import { startSimulator } from "../../simulator/server.ts";
+import { validate } from "../../simulator/validate.ts";
+import { listOperations, loadSpec } from "../../tools/spec.ts";
 
 const read = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 const cases = read("./cases.json");
 const vector = read("../../spec/signing-vector.json");
+const spec = loadSpec();
+const responseSchemas = new Map(listOperations(spec).map((operation) => [operation.id, operation.responseSchema]));
 const at = (value: any, path: string) => path.split(".").reduce((item, key) => item?.[key], value);
 
 test("podpis zgadza się z publicznym wektorem", () => {
@@ -61,12 +66,17 @@ test("wywołania na symulatorze", async (t) => {
         else if (expect.clientError) assert.ok(error instanceof SilkClientError, String(error));
         else throw error;
         assert.equal(error.code, expect.apiError ?? expect.clientError);
+        for (const [path, value] of Object.entries(expect.details ?? {})) assert.equal(at((error as SilkApiError).details, path), value, path);
         assert.ok(!inspect(error, { depth: 9 }).includes(`silk_sim_sig_${role}`));
       }
       if (expect.sleeps !== undefined) assert.equal(sleeps, expect.sleeps);
       if (!expect.status) return assert.equal(result, undefined);
       assert.equal(result.status, expect.status);
       for (const field of ["dryRun", "replayed"]) if (field in expect) assert.equal(result[field], expect[field], field);
+      // Wtyczka uczy się kształtu odpowiedzi na symulatorze, więc musi on być taki jak w specyfikacji.
+      const schema = responseSchemas.get(item.operation);
+      if (schema) assert.deepEqual(validate(spec, { $ref: `#/components/schemas/${schema}` }, result.data), []);
+      if (expect.sha256) assert.equal(createHash("sha256").update(result.data).digest("hex"), expect.sha256);
       for (const [path, value] of Object.entries(expect.data ?? {})) assert.equal(at(result.data, path), fill(value), path);
       for (const [name, path] of Object.entries(item.save ?? {})) saved.set(name, at(result.data, path as string));
     });
@@ -106,6 +116,11 @@ test("odpowiedź bez potwierdzenia próby zatrzymuje pracę", async () => {
   const write = (client: SilkClient) => client.voidVoucher("v1", { external_order_id: "1" }, { idempotencyKey: "k1" });
   await assert.rejects(write(answer({})), { code: "dry_run_not_honored" });
   assert.equal((await write(answer({ "silk-dry-run": "1" }))).dryRun, true);
+});
+
+test("strona zamiast pliku PDF nie staje się fakturą", async () => {
+  const client = new SilkClient({ apiKey: "silk_live_x", signingSecret: "s", fetch: (async () => new Response("<html>", { headers: { "content-type": "text/html" } })) as typeof fetch });
+  await assert.rejects(client.getBillingInvoicePdf("f1"), { code: "response_invalid" });
 });
 
 test("klient odmawia pracy w przeglądarce", () => {

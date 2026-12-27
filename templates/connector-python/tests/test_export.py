@@ -16,7 +16,7 @@ class ExportTest(unittest.TestCase):
     def test_export_from_simulator(self):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / "wynik"
-            self.assertEqual(export(SilkClient.from_env(), out), 4)
+            self.assertEqual(export(SilkClient.from_env(), out), 3)
             rows = list(csv.reader((out / "oferta.csv").open(encoding="utf-8-sig"), delimiter=";"))
             self.assertEqual(rows[1], ["Salon Alicja - Centrum", "Manicure hybrydowy", "Paznokcie", "60", "120,00", "120,00"])
             self.assertEqual(len(json.loads((out / "oferta.json").read_text("utf-8"))), 2)

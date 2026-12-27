@@ -1,27 +1,42 @@
 // WYGENEROWANE przez tools/generate.ts ze spec/openapi.json. Nie edytuj ręcznie.
-import type { Appointment, Availability, CalendarList, CreateAppointmentRequest, CreatePassRequest, CreateVoucherRequest, LocationList, Order, Pass, PassTemplateList, ResolveClientRequest, ResolveClientResponse, ServiceList, SpecialistList, UpdateAppointmentRequest, VoidFundRequest, Voucher } from "./types.ts";
+import type { Appointment, Availability, BillingChargeList, BillingInvoiceList, BillingSubscription, CalendarList, CancelAppointmentRequest, CancelledAppointment, CreateAppointmentRequest, CreatePassRequest, CreateServiceRequest, CreateServiceResponse, CreateTimeOffRequest, CreateVoucherRequest, LocationList, ManagedService, ManagedServiceList, Order, Pass, PassTemplateList, ResolveClientRequest, ResolveClientResponse, ScheduleDayResponse, ScheduleList, ServiceList, SpecialistList, TimeOff, UpdateAppointmentRequest, UpdateScheduleDayRequest, UpdateServiceRequest, UpdateTimeOffRequest, UpdateWeeklyScheduleRequest, VoidFundRequest, Voucher, WeeklyScheduleResponse } from "./types.ts";
 
-export type OperationDefinition = { method: string; path: string; write: boolean; query: readonly string[] };
+/** `binary`: odpowiedzią jest plik PDF, więc `data` to bajty. */
+export type OperationDefinition = { method: string; path: string; write: boolean; binary: boolean; query: readonly string[] };
 
 /** Jedyne operacje, które klient umie wysłać. */
 export const OPERATIONS = {
-  listLocations: { method: "GET", path: "/locations", write: false, query: ["limit","cursor"] },
-  listServices: { method: "GET", path: "/locations/{location_id}/services", write: false, query: ["limit","cursor"] },
-  listSpecialists: { method: "GET", path: "/locations/{location_id}/specialists", write: false, query: ["limit","cursor"] },
-  listPassTemplates: { method: "GET", path: "/pass-templates", write: false, query: ["limit","cursor"] },
-  resolveClient: { method: "POST", path: "/clients/resolve", write: true, query: [] },
-  listCalendar: { method: "GET", path: "/locations/{location_id}/calendar", write: false, query: ["limit","cursor","from","to"] },
-  listAvailability: { method: "GET", path: "/locations/{location_id}/availability", write: false, query: ["service_id","date","specialist_id"] },
-  getAppointment: { method: "GET", path: "/appointments/{id}", write: false, query: [] },
-  updateAppointment: { method: "PATCH", path: "/appointments/{id}", write: true, query: [] },
-  createAppointment: { method: "POST", path: "/appointments", write: true, query: [] },
-  createVoucher: { method: "POST", path: "/vouchers", write: true, query: [] },
-  getVoucher: { method: "GET", path: "/vouchers/{id}", write: false, query: [] },
-  voidVoucher: { method: "POST", path: "/vouchers/{id}/void", write: true, query: [] },
-  createPass: { method: "POST", path: "/passes", write: true, query: [] },
-  getPass: { method: "GET", path: "/passes/{id}", write: false, query: [] },
-  voidPass: { method: "POST", path: "/passes/{id}/void", write: true, query: [] },
-  getOrder: { method: "GET", path: "/orders/{external_order_id}", write: false, query: ["shop"] },
+  listLocations: { method: "GET", path: "/locations", write: false, binary: false, query: ["limit","cursor"] },
+  listServices: { method: "GET", path: "/locations/{location_id}/services", write: false, binary: false, query: ["limit","cursor"] },
+  listSpecialists: { method: "GET", path: "/locations/{location_id}/specialists", write: false, binary: false, query: ["limit","cursor"] },
+  listPassTemplates: { method: "GET", path: "/pass-templates", write: false, binary: false, query: ["limit","cursor"] },
+  resolveClient: { method: "POST", path: "/clients/resolve", write: true, binary: false, query: [] },
+  listCalendar: { method: "GET", path: "/locations/{location_id}/calendar", write: false, binary: false, query: ["limit","cursor","from","to"] },
+  listAvailability: { method: "GET", path: "/locations/{location_id}/availability", write: false, binary: false, query: ["service_id","date","specialist_id"] },
+  getAppointment: { method: "GET", path: "/appointments/{id}", write: false, binary: false, query: [] },
+  updateAppointment: { method: "PATCH", path: "/appointments/{id}", write: true, binary: false, query: [] },
+  createAppointment: { method: "POST", path: "/appointments", write: true, binary: false, query: [] },
+  cancelAppointment: { method: "POST", path: "/appointments/{id}/cancel", write: true, binary: false, query: [] },
+  listManagedServices: { method: "GET", path: "/services", write: false, binary: false, query: ["limit","cursor","location_id","include_archived"] },
+  createService: { method: "POST", path: "/services", write: true, binary: false, query: [] },
+  getManagedService: { method: "GET", path: "/services/{id}", write: false, binary: false, query: [] },
+  updateService: { method: "PATCH", path: "/services/{id}", write: true, binary: false, query: [] },
+  listSchedules: { method: "GET", path: "/locations/{location_id}/schedules", write: false, binary: false, query: ["limit","cursor","from","to"] },
+  updateWeeklySchedule: { method: "PUT", path: "/specialists/{id}/schedule", write: true, binary: false, query: [] },
+  updateScheduleDay: { method: "PUT", path: "/specialists/{id}/schedule/overrides/{date}", write: true, binary: false, query: [] },
+  createTimeOff: { method: "POST", path: "/specialists/{id}/time-off", write: true, binary: false, query: [] },
+  updateTimeOff: { method: "PATCH", path: "/specialists/{id}/time-off/{time_off_id}", write: true, binary: false, query: [] },
+  createVoucher: { method: "POST", path: "/vouchers", write: true, binary: false, query: [] },
+  getVoucher: { method: "GET", path: "/vouchers/{id}", write: false, binary: false, query: [] },
+  voidVoucher: { method: "POST", path: "/vouchers/{id}/void", write: true, binary: false, query: [] },
+  createPass: { method: "POST", path: "/passes", write: true, binary: false, query: [] },
+  getPass: { method: "GET", path: "/passes/{id}", write: false, binary: false, query: [] },
+  voidPass: { method: "POST", path: "/passes/{id}/void", write: true, binary: false, query: [] },
+  getOrder: { method: "GET", path: "/orders/{external_order_id}", write: false, binary: false, query: ["shop"] },
+  getBillingSubscription: { method: "GET", path: "/billing/subscription", write: false, binary: false, query: [] },
+  listBillingCharges: { method: "GET", path: "/billing/charges", write: false, binary: false, query: ["limit","cursor"] },
+  listBillingInvoices: { method: "GET", path: "/billing/invoices", write: false, binary: false, query: ["limit","cursor"] },
+  getBillingInvoicePdf: { method: "GET", path: "/billing/invoices/{id}/pdf", write: false, binary: true, query: [] },
 } as const satisfies Record<string, OperationDefinition>;
 
 export type OperationId = keyof typeof OPERATIONS;
@@ -101,6 +116,56 @@ export abstract class SilkOperations {
     return this.call<Appointment>("createAppointment", { path: {}, body, idempotencyKey: options?.idempotencyKey });
   }
 
+  /** Odwołaj wizytę. POST /appointments/{id}/cancel, zakres `write:appointments`. */
+  cancelAppointment(id: string, body: CancelAppointmentRequest, options: WriteOptions): Promise<SilkResult<CancelledAppointment>> {
+    return this.call<CancelledAppointment>("cancelAppointment", { path: { id }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Usługi salonów. GET /services, zakres `read:services`. */
+  listManagedServices(query: { limit?: number; cursor?: string; location_id?: string; include_archived?: "true" | "false" } = {}): Promise<SilkResult<ManagedServiceList>> {
+    return this.call<ManagedServiceList>("listManagedServices", { path: {}, query });
+  }
+
+  /** Dodaj usługę. POST /services, zakres `write:services`. */
+  createService(body: CreateServiceRequest, options: WriteOptions): Promise<SilkResult<CreateServiceResponse>> {
+    return this.call<CreateServiceResponse>("createService", { path: {}, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Szczegóły usługi. GET /services/{id}, zakres `read:services`. */
+  getManagedService(id: string): Promise<SilkResult<ManagedService>> {
+    return this.call<ManagedService>("getManagedService", { path: { id } });
+  }
+
+  /** Zmień usługę. PATCH /services/{id}, zakres `write:services`. */
+  updateService(id: string, body: UpdateServiceRequest, options: WriteOptions): Promise<SilkResult<ManagedService>> {
+    return this.call<ManagedService>("updateService", { path: { id }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Grafiki salonu. GET /locations/{location_id}/schedules, zakres `read:schedules`. */
+  listSchedules(locationId: string, query: { limit?: number; cursor?: string; from: string; to: string }): Promise<SilkResult<ScheduleList>> {
+    return this.call<ScheduleList>("listSchedules", { path: { location_id: locationId }, query });
+  }
+
+  /** Ustaw grafik tygodniowy. PUT /specialists/{id}/schedule, zakres `write:schedules`. */
+  updateWeeklySchedule(id: string, body: UpdateWeeklyScheduleRequest, options: WriteOptions): Promise<SilkResult<WeeklyScheduleResponse>> {
+    return this.call<WeeklyScheduleResponse>("updateWeeklySchedule", { path: { id }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Ustaw godziny jednego dnia. PUT /specialists/{id}/schedule/overrides/{date}, zakres `write:schedules`. */
+  updateScheduleDay(id: string, date: string, body: UpdateScheduleDayRequest, options: WriteOptions): Promise<SilkResult<ScheduleDayResponse>> {
+    return this.call<ScheduleDayResponse>("updateScheduleDay", { path: { id, date }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Dodaj nieobecność. POST /specialists/{id}/time-off, zakres `write:schedules`. */
+  createTimeOff(id: string, body: CreateTimeOffRequest, options: WriteOptions): Promise<SilkResult<TimeOff>> {
+    return this.call<TimeOff>("createTimeOff", { path: { id }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
+  /** Zmień godziny niedostępności. PATCH /specialists/{id}/time-off/{time_off_id}, zakres `write:schedules`. */
+  updateTimeOff(id: string, timeOffId: string, body: UpdateTimeOffRequest, options: WriteOptions): Promise<SilkResult<TimeOff>> {
+    return this.call<TimeOff>("updateTimeOff", { path: { id, time_off_id: timeOffId }, body, idempotencyKey: options?.idempotencyKey });
+  }
+
   /** Wydaj voucher kwotowy. POST /vouchers, zakres `write:commerce`. */
   createVoucher(body: CreateVoucherRequest, options: WriteOptions): Promise<SilkResult<Voucher>> {
     return this.call<Voucher>("createVoucher", { path: {}, body, idempotencyKey: options?.idempotencyKey });
@@ -134,5 +199,25 @@ export abstract class SilkOperations {
   /** Stan zamówienia sklepu w Silku. GET /orders/{external_order_id}, zakres `read:*`. */
   getOrder(externalOrderId: string, query: { shop?: "shopify" | "woocommerce" | "other" } = {}): Promise<SilkResult<Order>> {
     return this.call<Order>("getOrder", { path: { external_order_id: externalOrderId }, query });
+  }
+
+  /** Abonament salonu. GET /billing/subscription, zakres `read:billing`. */
+  getBillingSubscription(): Promise<SilkResult<BillingSubscription>> {
+    return this.call<BillingSubscription>("getBillingSubscription", { path: {} });
+  }
+
+  /** Płatności za abonament. GET /billing/charges, zakres `read:billing`. */
+  listBillingCharges(query: { limit?: number; cursor?: string } = {}): Promise<SilkResult<BillingChargeList>> {
+    return this.call<BillingChargeList>("listBillingCharges", { path: {}, query });
+  }
+
+  /** Faktury VAT. GET /billing/invoices, zakres `read:billing`. */
+  listBillingInvoices(query: { limit?: number; cursor?: string } = {}): Promise<SilkResult<BillingInvoiceList>> {
+    return this.call<BillingInvoiceList>("listBillingInvoices", { path: {}, query });
+  }
+
+  /** Plik PDF faktury. GET /billing/invoices/{id}/pdf, zakres `read:billing`. Wynik to bajty pliku PDF. */
+  getBillingInvoicePdf(id: string): Promise<SilkResult<Uint8Array>> {
+    return this.call<Uint8Array>("getBillingInvoicePdf", { path: { id } });
   }
 }

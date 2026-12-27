@@ -479,7 +479,10 @@
    },
    "key": "wizyta:1:zmiana",
    "live": true,
-   "credentials": "booking"
+   "credentials": "booking",
+   "save": {
+    "wersja2": "updated_at"
+   }
   },
   {
    "name": "zmiana na nieaktualnej wersji",
@@ -608,6 +611,926 @@
     "nie-ma"
    ],
    "credentials": "booking"
+  },
+  {
+   "name": "próba odwołania wizyty",
+   "operation": "cancelAppointment",
+   "expect": {
+    "status": 200,
+    "data": {
+     "status": "cancelled",
+     "cancellation.cancelled_by": "salon",
+     "cancellation.deposit.outcome": "none"
+    },
+    "dryRun": true
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja2",
+    "reason": "specialist_changed"
+   },
+   "key": "wizyta:1:odwolanie",
+   "live": false,
+   "credentials": "booking"
+  },
+  {
+   "name": "odwołanie bez powodu",
+   "operation": "cancelAppointment",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja2"
+   },
+   "key": "wizyta:1:odwolanie0",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "odwołanie na nieaktualnej wersji",
+   "operation": "cancelAppointment",
+   "expect": {
+    "apiError": "appointment_changed"
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja",
+    "reason": "client_cancelled"
+   },
+   "key": "wizyta:1:odwolanie1",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "odwołanie wizyty",
+   "operation": "cancelAppointment",
+   "expect": {
+    "status": 200,
+    "data": {
+     "status": "cancelled",
+     "cancellation.reason": "client_cancelled",
+     "cancellation.cancelled_by": "client"
+    },
+    "dryRun": false
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja2",
+    "reason": "client_cancelled",
+    "note": null
+   },
+   "key": "wizyta:1:odwolanie",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "odwołanie tym samym kluczem nie odwołuje drugi raz",
+   "operation": "cancelAppointment",
+   "expect": {
+    "status": 200,
+    "data": {
+     "status": "cancelled"
+    },
+    "replayed": true
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja2",
+    "reason": "client_cancelled",
+    "note": null
+   },
+   "key": "wizyta:1:odwolanie",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "wizyta już odwołana",
+   "operation": "cancelAppointment",
+   "expect": {
+    "apiError": "appointment_conflict",
+    "details": {
+     "reason": "already_cancelled"
+    }
+   },
+   "path": [
+    "$wizyta"
+   ],
+   "body": {
+    "expected_updated_at": "$wersja2",
+    "reason": "other"
+   },
+   "key": "wizyta:1:odwolanie2",
+   "live": true,
+   "credentials": "booking"
+  },
+  {
+   "name": "odwołany termin wraca do wolnych",
+   "operation": "listAvailability",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.start": "2027-01-11T09:00:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "service_id": "8f1c0000-0000-4000-8000-000000000003",
+    "date": "2027-01-11"
+   },
+   "credentials": "booking"
+  },
+  {
+   "name": "cennik salonu",
+   "operation": "listManagedServices",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.price.amount_cents": 12000,
+     "data.2.variants.options.1.id": "dlugie"
+    }
+   },
+   "query": {
+    "location_id": "8f1c0000-0000-4000-8000-000000000001"
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "cennik bez zakresu usług",
+   "operation": "listManagedServices",
+   "expect": {
+    "apiError": "insufficient_scope",
+    "details": {
+     "required_scope": "read:services"
+    }
+   },
+   "credentials": "readonly"
+  },
+  {
+   "name": "próba dodania usługi",
+   "operation": "createService",
+   "expect": {
+    "status": 201,
+    "data": {
+     "data.0.name": "Pedicure SPA"
+    },
+    "dryRun": true
+   },
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 18000
+    }
+   },
+   "key": "usluga:1",
+   "live": false,
+   "credentials": "manager",
+   "save": {
+    "probna": "data.0.id"
+   }
+  },
+  {
+   "name": "próba nie dodała usługi",
+   "operation": "getManagedService",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "$probna"
+   ],
+   "credentials": "manager"
+  },
+  {
+   "name": "nowa usługa",
+   "operation": "createService",
+   "expect": {
+    "status": 201,
+    "data": {
+     "data.0.price.amount_cents": 18000,
+     "data.0.location_id": "8f1c0000-0000-4000-8000-000000000001"
+    },
+    "dryRun": false
+   },
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 18000
+    }
+   },
+   "key": "usluga:1",
+   "live": true,
+   "credentials": "manager",
+   "save": {
+    "usluga": "data.0.id"
+   }
+  },
+  {
+   "name": "usługa z ceną i wariantami naraz",
+   "operation": "createService",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 18000
+    },
+    "variants": {
+     "label": "Długość",
+     "pricing": "fixed",
+     "options": [
+      {
+       "name": "Krótkie",
+       "price_cents": 1000
+      }
+     ]
+    }
+   },
+   "key": "usluga:2",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "usługa w nieznanym salonie",
+   "operation": "createService",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001",
+     "nie-ma"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 18000
+    }
+   },
+   "key": "usluga:3",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "nowa usługa bez zakresu cen",
+   "operation": "createService",
+   "expect": {
+    "apiError": "insufficient_scope",
+    "details": {
+     "required_scope": "write:prices"
+    }
+   },
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 18000
+    }
+   },
+   "key": "usluga:4",
+   "live": true,
+   "credentials": "editor"
+  },
+  {
+   "name": "zmiana nazwy bez zakresu cen",
+   "operation": "updateService",
+   "expect": {
+    "status": 200,
+    "data": {
+     "name": "Pedicure premium",
+     "price.amount_cents": 18000
+    }
+   },
+   "path": [
+    "$usluga"
+   ],
+   "body": {
+    "name": "Pedicure premium"
+   },
+   "key": "usluga:1:nazwa",
+   "live": true,
+   "credentials": "editor"
+  },
+  {
+   "name": "zmiana ceny bez zakresu cen",
+   "operation": "updateService",
+   "expect": {
+    "apiError": "insufficient_scope",
+    "details": {
+     "required_scope": "write:prices"
+    }
+   },
+   "path": [
+    "$usluga"
+   ],
+   "body": {
+    "price": {
+     "mode": "from",
+     "min_cents": 1
+    }
+   },
+   "key": "usluga:1:cena0",
+   "live": true,
+   "credentials": "editor"
+  },
+  {
+   "name": "zmiana ceny",
+   "operation": "updateService",
+   "expect": {
+    "status": 200,
+    "data": {
+     "price.mode": "from",
+     "price.min_cents": 19000
+    }
+   },
+   "path": [
+    "$usluga"
+   ],
+   "body": {
+    "price": {
+     "mode": "from",
+     "min_cents": 19000
+    }
+   },
+   "key": "usluga:1:cena",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "pusta zmiana usługi",
+   "operation": "updateService",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "$usluga"
+   ],
+   "body": {},
+   "key": "usluga:1:pusta",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "cena usługi z wariantami",
+   "operation": "updateService",
+   "expect": {
+    "apiError": "service_rejected",
+    "details": {
+     "reason": "price_from_variants"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000004"
+   ],
+   "body": {
+    "price": {
+     "mode": "fixed",
+     "amount_cents": 1
+    }
+   },
+   "key": "usluga:4:cena",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "warianty wyznaczają cenę od",
+   "operation": "updateService",
+   "expect": {
+    "status": 200,
+    "data": {
+     "price.mode": "from",
+     "price.min_cents": 15000,
+     "variants.options.0.price_cents": 15000
+    }
+   },
+   "path": [
+    "$usluga"
+   ],
+   "body": {
+    "variants": {
+     "label": "Zakres",
+     "pricing": "fixed",
+     "options": [
+      {
+       "name": "Podstawowy",
+       "price_cents": 15000
+      },
+      {
+       "name": "Pełny",
+       "price_cents": 21000
+      }
+     ]
+    }
+   },
+   "key": "usluga:1:warianty",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "zmiana ceny jest widoczna w ofercie",
+   "operation": "listServices",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.3.price_min_cents": 15000
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "credentials": "readonly"
+  },
+  {
+   "name": "grafik salonu",
+   "operation": "listSchedules",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.days.0.start_time": "09:00",
+     "data.0.days.0.source": "weekly"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2036-01-14",
+    "to": "2036-01-14"
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "okno grafiku ponad 62 dni",
+   "operation": "listSchedules",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2036-01-01",
+    "to": "2036-03-03"
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "próba dodania przerwy",
+   "operation": "createTimeOff",
+   "expect": {
+    "status": 201,
+    "data": {
+     "id": null,
+     "kind": "break"
+    },
+    "dryRun": true
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "kind": "break",
+    "starts_at": "2036-01-14T13:00:00.000Z",
+    "ends_at": "2036-01-14T15:00:00.000Z"
+   },
+   "key": "przerwa:1",
+   "live": false,
+   "credentials": "manager"
+  },
+  {
+   "name": "przerwa",
+   "operation": "createTimeOff",
+   "expect": {
+    "status": 201,
+    "data": {
+     "starts_at": "2036-01-14T13:00:00.000Z"
+    },
+    "dryRun": false
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "kind": "break",
+    "starts_at": "2036-01-14T14:00:00+01:00",
+    "ends_at": "2036-01-14T15:00:00.000Z"
+   },
+   "key": "przerwa:1:a",
+   "live": true,
+   "credentials": "manager",
+   "save": {
+    "przerwa": "id"
+   }
+  },
+  {
+   "name": "przerwa poza godzinami pracy",
+   "operation": "createTimeOff",
+   "expect": {
+    "apiError": "schedule_rejected",
+    "details": {
+     "reason": "outside_working_hours"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "kind": "break",
+    "starts_at": "2036-01-14T16:00:00.000Z",
+    "ends_at": "2036-01-14T17:00:00.000Z"
+   },
+   "key": "przerwa:2",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "przesunięcie przerwy",
+   "operation": "updateTimeOff",
+   "expect": {
+    "status": 200,
+    "data": {
+     "ends_at": "2036-01-14T15:30:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005",
+    "$przerwa"
+   ],
+   "body": {
+    "starts_at": "2036-01-14T13:30:00.000Z",
+    "ends_at": "2036-01-14T15:30:00.000Z"
+   },
+   "key": "przerwa:1:zmiana",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "krótszy dzień wymaga potwierdzenia",
+   "operation": "updateScheduleDay",
+   "expect": {
+    "apiError": "schedule_adjustment_required",
+    "details": {
+     "adjustments.0.action": "trim",
+     "adjustments.0.new_ends_at": "2036-01-14T14:00:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005",
+    "2036-01-14"
+   ],
+   "body": {
+    "start_time": "09:00",
+    "end_time": "15:00",
+    "is_day_off": false
+   },
+   "key": "dzien:1",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "odmowa nie zmieniła dnia",
+   "operation": "listSchedules",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.days.0.end_time": "17:00",
+     "data.0.time_off.0.ends_at": "2036-01-14T15:30:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2036-01-14",
+    "to": "2036-01-14"
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "krótszy dzień po potwierdzeniu",
+   "operation": "updateScheduleDay",
+   "expect": {
+    "status": 200,
+    "data": {
+     "end_time": "15:00",
+     "adjustments.0.action": "trim"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005",
+    "2036-01-14"
+   ],
+   "body": {
+    "start_time": "09:00",
+    "end_time": "15:00",
+    "is_day_off": false,
+    "confirm_unavailability_adjustment": true
+   },
+   "key": "dzien:1:tak",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "wyjątek i przycięta przerwa w grafiku",
+   "operation": "listSchedules",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.days.0.source": "override",
+     "data.0.time_off.0.ends_at": "2036-01-14T14:00:00.000Z"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000001"
+   ],
+   "query": {
+    "from": "2036-01-14",
+    "to": "2036-01-14"
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "dzień wolny z godzinami",
+   "operation": "updateScheduleDay",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005",
+    "2036-01-14"
+   ],
+   "body": {
+    "start_time": "09:00",
+    "end_time": "15:00",
+    "is_day_off": true
+   },
+   "key": "dzien:2",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "grafik tygodniowy",
+   "operation": "updateWeeklySchedule",
+   "expect": {
+    "status": 200,
+    "data": {
+     "weekly_schedule.1.end_time": "16:00",
+     "weekly_schedule.0.start_time": null
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "days": [
+     {
+      "day_of_week": 0,
+      "is_day_off": true
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "16:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 2,
+      "start_time": "09:00",
+      "end_time": "16:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 3,
+      "start_time": "09:00",
+      "end_time": "16:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 4,
+      "start_time": "09:00",
+      "end_time": "16:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 5,
+      "start_time": "09:00",
+      "end_time": "16:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 6,
+      "is_day_off": true
+     }
+    ]
+   },
+   "key": "tydzien:1",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "grafik z powtórzonym dniem",
+   "operation": "updateWeeklySchedule",
+   "expect": {
+    "apiError": "invalid_request"
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "days": [
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     },
+     {
+      "day_of_week": 1,
+      "start_time": "09:00",
+      "end_time": "17:00",
+      "is_day_off": false
+     }
+    ]
+   },
+   "key": "tydzien:2",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "urlop wymienia kolidujące wizyty",
+   "operation": "createTimeOff",
+   "expect": {
+    "status": 201,
+    "data": {
+     "kind": "vacation",
+     "conflicting_appointments.0.id": "8f1c0000-0000-4000-8000-000000000010"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005"
+   ],
+   "body": {
+    "kind": "vacation",
+    "starts_at": "2026-11-10T00:00:00.000Z",
+    "ends_at": "2026-11-11T00:00:00.000Z"
+   },
+   "key": "urlop:1",
+   "live": true,
+   "credentials": "manager",
+   "save": {
+    "urlop": "id"
+   }
+  },
+  {
+   "name": "urlopu nie da się przesunąć",
+   "operation": "updateTimeOff",
+   "expect": {
+    "apiError": "schedule_rejected",
+    "details": {
+     "reason": "not_a_break"
+    }
+   },
+   "path": [
+    "8f1c0000-0000-4000-8000-000000000005",
+    "$urlop"
+   ],
+   "body": {
+    "starts_at": "2026-11-10T09:00:00.000Z",
+    "ends_at": "2026-11-10T10:00:00.000Z"
+   },
+   "key": "urlop:1:zmiana",
+   "live": true,
+   "credentials": "manager"
+  },
+  {
+   "name": "abonament",
+   "operation": "getBillingSubscription",
+   "expect": {
+    "status": 200,
+    "data": {
+     "plan": "premium",
+     "seats.limit": 4
+    }
+   },
+   "credentials": "billing"
+  },
+  {
+   "name": "abonament bez zakresu rozliczeń",
+   "operation": "getBillingSubscription",
+   "expect": {
+    "apiError": "insufficient_scope",
+    "details": {
+     "required_scope": "read:billing"
+    }
+   },
+   "credentials": "manager"
+  },
+  {
+   "name": "faktury",
+   "operation": "listBillingInvoices",
+   "expect": {
+    "status": 200,
+    "data": {
+     "data.0.pdf_available": true,
+     "data.1.pdf_available": false
+    }
+   },
+   "credentials": "billing",
+   "save": {
+    "faktura": "data.0.id",
+    "bezpliku": "data.1.id"
+   }
+  },
+  {
+   "name": "plik PDF faktury",
+   "operation": "getBillingInvoicePdf",
+   "expect": {
+    "status": 200,
+    "dryRun": false,
+    "sha256": "ad090c834a4688a0a7bfb854d7f77f0537f2d4bd53b83857739cb6c378fc673a"
+   },
+   "path": [
+    "$faktura"
+   ],
+   "credentials": "billing"
+  },
+  {
+   "name": "faktura bez pliku",
+   "operation": "getBillingInvoicePdf",
+   "expect": {
+    "apiError": "not_found"
+   },
+   "path": [
+    "$bezpliku"
+   ],
+   "credentials": "billing"
   },
   {
    "name": "zapis bez klucza idempotencji nie wychodzi",

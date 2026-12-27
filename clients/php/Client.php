@@ -7,7 +7,8 @@ final class SilkResult
 {
     public function __construct(
         public readonly int $status,
-        public readonly array $data,
+        /** Tablica z odpowiedzi JSON; dla pliku PDF napis z bajtami. */
+        public readonly array|string $data,
         /** true = próba: Silk niczego nie zapisał. */
         public readonly bool $dryRun,
         /** true = powtórka wcześniejszej odpowiedzi dla tego samego klucza idempotencji. */
@@ -39,6 +40,7 @@ final class Client
     private $sleep;
 
     /**
+     * @param float         $timeout   Domyślnie 30 s: pobranie faktury PDF trwa do 20 s.
      * @param callable|null $transport Własna wysyłka (np. wp_remote_request). Nie może iść za przekierowaniami,
      *                                 a brak odpowiedzi zgłasza przez SilkNetworkException.
      */
@@ -47,7 +49,7 @@ final class Client
         #[\SensitiveParameter] private readonly string $signingSecret,
         string $baseUrl = self::PRODUCTION_ORIGIN,
         public readonly bool $live = false,
-        private readonly float $timeout = 20.0,
+        private readonly float $timeout = 30.0,
         private readonly int $maxAttempts = 4,
         private readonly float $maxRetryDelay = 60.0,
         ?callable $transport = null,
@@ -87,7 +89,7 @@ final class Client
         $fullPath = self::buildPath($definition['path'], $definition['query'], $path, $query);
         // Jedna serializacja: podpisujemy dokładnie te bajty, które wychodzą.
         $raw = $body === null ? '' : json_encode($body === [] ? new \stdClass() : $body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
-        $headers = ['Accept' => 'application/json', 'Authorization' => 'Bearer ' . $this->apiKey];
+        $headers = ['Accept' => $definition['binary'] ? 'application/pdf, application/json' : 'application/json', 'Authorization' => 'Bearer ' . $this->apiKey];
         if ($definition['write']) {
             if (!Signing::isIdempotencyKey($idempotencyKey)) {
                 throw new SilkClientException('idempotency_key_invalid', 'Zapis wymaga klucza idempotencji: 1-255 znaków A-Z a-z 0-9 _ - : .');
@@ -124,7 +126,7 @@ final class Client
                 if ($definition['write'] && !$this->live && ($responseHeaders['silk-dry-run'] ?? '') !== '1') {
                     throw new SilkClientException('dry_run_not_honored', 'Żądanie wyszło jako próba, ale odpowiedź tego nie potwierdza. Zapis mógł powstać naprawdę: sprawdź go w Silku i poszukaj pośrednika, który zmienia nagłówki.');
                 }
-                return self::toResult($status, $responseHeaders, $response['body'], $definition['write']);
+                return $definition['binary'] ? self::toFile($status, $responseHeaders, $response['body']) : self::toResult($status, $responseHeaders, $response['body'], $definition['write']);
             }
             if ($status >= 300 && $status < 400) {
                 throw new SilkClientException('redirect_refused', 'API odpowiedziało przekierowaniem. Klient nie wysyła klucza pod inny adres.');
@@ -190,6 +192,15 @@ final class Client
         $flag = $data['dry_run'] ?? null;
         $dryRun = is_bool($flag) ? $flag : $write && ($headers['silk-dry-run'] ?? '') === '1';
         return new SilkResult($status, $data, $dryRun, ($headers['idempotent-replay'] ?? '') === 'true', $headers['silk-key-expires-at'] ?? null);
+    }
+
+    private static function toFile(int $status, array $headers, string $body): SilkResult
+    {
+        // Strona błędu pośrednika z kodem 200 nie może zostać zapisana jako faktura.
+        if (!str_starts_with(strtolower($headers['content-type'] ?? ''), 'application/pdf')) {
+            throw new SilkClientException('response_invalid', 'Odpowiedź API nie jest plikiem PDF.');
+        }
+        return new SilkResult($status, $body, false, false, $headers['silk-key-expires-at'] ?? null);
     }
 
     private static function toApiException(int $status, string $body): SilkApiException

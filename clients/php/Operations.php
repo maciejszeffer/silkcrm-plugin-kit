@@ -8,23 +8,37 @@ trait Operations
 {
     /** Jedyne operacje, które klient umie wysłać. */
     private static array $operations = [
-        'listLocations' => ['method' => 'GET', 'path' => '/locations', 'write' => false, 'query' => ['limit', 'cursor']],
-        'listServices' => ['method' => 'GET', 'path' => '/locations/{location_id}/services', 'write' => false, 'query' => ['limit', 'cursor']],
-        'listSpecialists' => ['method' => 'GET', 'path' => '/locations/{location_id}/specialists', 'write' => false, 'query' => ['limit', 'cursor']],
-        'listPassTemplates' => ['method' => 'GET', 'path' => '/pass-templates', 'write' => false, 'query' => ['limit', 'cursor']],
-        'resolveClient' => ['method' => 'POST', 'path' => '/clients/resolve', 'write' => true, 'query' => []],
-        'listCalendar' => ['method' => 'GET', 'path' => '/locations/{location_id}/calendar', 'write' => false, 'query' => ['limit', 'cursor', 'from', 'to']],
-        'listAvailability' => ['method' => 'GET', 'path' => '/locations/{location_id}/availability', 'write' => false, 'query' => ['service_id', 'date', 'specialist_id']],
-        'getAppointment' => ['method' => 'GET', 'path' => '/appointments/{id}', 'write' => false, 'query' => []],
-        'updateAppointment' => ['method' => 'PATCH', 'path' => '/appointments/{id}', 'write' => true, 'query' => []],
-        'createAppointment' => ['method' => 'POST', 'path' => '/appointments', 'write' => true, 'query' => []],
-        'createVoucher' => ['method' => 'POST', 'path' => '/vouchers', 'write' => true, 'query' => []],
-        'getVoucher' => ['method' => 'GET', 'path' => '/vouchers/{id}', 'write' => false, 'query' => []],
-        'voidVoucher' => ['method' => 'POST', 'path' => '/vouchers/{id}/void', 'write' => true, 'query' => []],
-        'createPass' => ['method' => 'POST', 'path' => '/passes', 'write' => true, 'query' => []],
-        'getPass' => ['method' => 'GET', 'path' => '/passes/{id}', 'write' => false, 'query' => []],
-        'voidPass' => ['method' => 'POST', 'path' => '/passes/{id}/void', 'write' => true, 'query' => []],
-        'getOrder' => ['method' => 'GET', 'path' => '/orders/{external_order_id}', 'write' => false, 'query' => ['shop']],
+        'listLocations' => ['method' => 'GET', 'path' => '/locations', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'listServices' => ['method' => 'GET', 'path' => '/locations/{location_id}/services', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'listSpecialists' => ['method' => 'GET', 'path' => '/locations/{location_id}/specialists', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'listPassTemplates' => ['method' => 'GET', 'path' => '/pass-templates', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'resolveClient' => ['method' => 'POST', 'path' => '/clients/resolve', 'write' => true, 'binary' => false, 'query' => []],
+        'listCalendar' => ['method' => 'GET', 'path' => '/locations/{location_id}/calendar', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor', 'from', 'to']],
+        'listAvailability' => ['method' => 'GET', 'path' => '/locations/{location_id}/availability', 'write' => false, 'binary' => false, 'query' => ['service_id', 'date', 'specialist_id']],
+        'getAppointment' => ['method' => 'GET', 'path' => '/appointments/{id}', 'write' => false, 'binary' => false, 'query' => []],
+        'updateAppointment' => ['method' => 'PATCH', 'path' => '/appointments/{id}', 'write' => true, 'binary' => false, 'query' => []],
+        'createAppointment' => ['method' => 'POST', 'path' => '/appointments', 'write' => true, 'binary' => false, 'query' => []],
+        'cancelAppointment' => ['method' => 'POST', 'path' => '/appointments/{id}/cancel', 'write' => true, 'binary' => false, 'query' => []],
+        'listManagedServices' => ['method' => 'GET', 'path' => '/services', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor', 'location_id', 'include_archived']],
+        'createService' => ['method' => 'POST', 'path' => '/services', 'write' => true, 'binary' => false, 'query' => []],
+        'getManagedService' => ['method' => 'GET', 'path' => '/services/{id}', 'write' => false, 'binary' => false, 'query' => []],
+        'updateService' => ['method' => 'PATCH', 'path' => '/services/{id}', 'write' => true, 'binary' => false, 'query' => []],
+        'listSchedules' => ['method' => 'GET', 'path' => '/locations/{location_id}/schedules', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor', 'from', 'to']],
+        'updateWeeklySchedule' => ['method' => 'PUT', 'path' => '/specialists/{id}/schedule', 'write' => true, 'binary' => false, 'query' => []],
+        'updateScheduleDay' => ['method' => 'PUT', 'path' => '/specialists/{id}/schedule/overrides/{date}', 'write' => true, 'binary' => false, 'query' => []],
+        'createTimeOff' => ['method' => 'POST', 'path' => '/specialists/{id}/time-off', 'write' => true, 'binary' => false, 'query' => []],
+        'updateTimeOff' => ['method' => 'PATCH', 'path' => '/specialists/{id}/time-off/{time_off_id}', 'write' => true, 'binary' => false, 'query' => []],
+        'createVoucher' => ['method' => 'POST', 'path' => '/vouchers', 'write' => true, 'binary' => false, 'query' => []],
+        'getVoucher' => ['method' => 'GET', 'path' => '/vouchers/{id}', 'write' => false, 'binary' => false, 'query' => []],
+        'voidVoucher' => ['method' => 'POST', 'path' => '/vouchers/{id}/void', 'write' => true, 'binary' => false, 'query' => []],
+        'createPass' => ['method' => 'POST', 'path' => '/passes', 'write' => true, 'binary' => false, 'query' => []],
+        'getPass' => ['method' => 'GET', 'path' => '/passes/{id}', 'write' => false, 'binary' => false, 'query' => []],
+        'voidPass' => ['method' => 'POST', 'path' => '/passes/{id}/void', 'write' => true, 'binary' => false, 'query' => []],
+        'getOrder' => ['method' => 'GET', 'path' => '/orders/{external_order_id}', 'write' => false, 'binary' => false, 'query' => ['shop']],
+        'getBillingSubscription' => ['method' => 'GET', 'path' => '/billing/subscription', 'write' => false, 'binary' => false, 'query' => []],
+        'listBillingCharges' => ['method' => 'GET', 'path' => '/billing/charges', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'listBillingInvoices' => ['method' => 'GET', 'path' => '/billing/invoices', 'write' => false, 'binary' => false, 'query' => ['limit', 'cursor']],
+        'getBillingInvoicePdf' => ['method' => 'GET', 'path' => '/billing/invoices/{id}/pdf', 'write' => false, 'binary' => true, 'query' => []],
     ];
 
     abstract protected function call(string $operation, array $path, ?array $body = null, array $query = [], ?string $idempotencyKey = null): SilkResult;
@@ -89,6 +103,66 @@ trait Operations
         return $this->call('createAppointment', [], $body, [], $idempotencyKey);
     }
 
+    /** Odwołaj wizytę. POST /appointments/{id}/cancel, zakres `write:appointments`. */
+    public function cancelAppointment(string $id, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('cancelAppointment', ['id' => $id], $body, [], $idempotencyKey);
+    }
+
+    /** Usługi salonów. GET /services, zakres `read:services`. */
+    public function listManagedServices(array $query = []): SilkResult
+    {
+        return $this->call('listManagedServices', [], null, $query);
+    }
+
+    /** Dodaj usługę. POST /services, zakres `write:services`. */
+    public function createService(array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('createService', [], $body, [], $idempotencyKey);
+    }
+
+    /** Szczegóły usługi. GET /services/{id}, zakres `read:services`. */
+    public function getManagedService(string $id): SilkResult
+    {
+        return $this->call('getManagedService', ['id' => $id]);
+    }
+
+    /** Zmień usługę. PATCH /services/{id}, zakres `write:services`. */
+    public function updateService(string $id, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('updateService', ['id' => $id], $body, [], $idempotencyKey);
+    }
+
+    /** Grafiki salonu. GET /locations/{location_id}/schedules, zakres `read:schedules`. */
+    public function listSchedules(string $locationId, array $query = []): SilkResult
+    {
+        return $this->call('listSchedules', ['location_id' => $locationId], null, $query);
+    }
+
+    /** Ustaw grafik tygodniowy. PUT /specialists/{id}/schedule, zakres `write:schedules`. */
+    public function updateWeeklySchedule(string $id, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('updateWeeklySchedule', ['id' => $id], $body, [], $idempotencyKey);
+    }
+
+    /** Ustaw godziny jednego dnia. PUT /specialists/{id}/schedule/overrides/{date}, zakres `write:schedules`. */
+    public function updateScheduleDay(string $id, string $date, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('updateScheduleDay', ['id' => $id, 'date' => $date], $body, [], $idempotencyKey);
+    }
+
+    /** Dodaj nieobecność. POST /specialists/{id}/time-off, zakres `write:schedules`. */
+    public function createTimeOff(string $id, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('createTimeOff', ['id' => $id], $body, [], $idempotencyKey);
+    }
+
+    /** Zmień godziny niedostępności. PATCH /specialists/{id}/time-off/{time_off_id}, zakres `write:schedules`. */
+    public function updateTimeOff(string $id, string $timeOffId, array $body, string $idempotencyKey): SilkResult
+    {
+        return $this->call('updateTimeOff', ['id' => $id, 'time_off_id' => $timeOffId], $body, [], $idempotencyKey);
+    }
+
     /** Wydaj voucher kwotowy. POST /vouchers, zakres `write:commerce`. */
     public function createVoucher(array $body, string $idempotencyKey): SilkResult
     {
@@ -129,5 +203,29 @@ trait Operations
     public function getOrder(string $externalOrderId, array $query = []): SilkResult
     {
         return $this->call('getOrder', ['external_order_id' => $externalOrderId], null, $query);
+    }
+
+    /** Abonament salonu. GET /billing/subscription, zakres `read:billing`. */
+    public function getBillingSubscription(): SilkResult
+    {
+        return $this->call('getBillingSubscription', []);
+    }
+
+    /** Płatności za abonament. GET /billing/charges, zakres `read:billing`. */
+    public function listBillingCharges(array $query = []): SilkResult
+    {
+        return $this->call('listBillingCharges', [], null, $query);
+    }
+
+    /** Faktury VAT. GET /billing/invoices, zakres `read:billing`. */
+    public function listBillingInvoices(array $query = []): SilkResult
+    {
+        return $this->call('listBillingInvoices', [], null, $query);
+    }
+
+    /** Plik PDF faktury. GET /billing/invoices/{id}/pdf, zakres `read:billing`. Wynik to bajty pliku PDF. */
+    public function getBillingInvoicePdf(string $id): SilkResult
+    {
+        return $this->call('getBillingInvoicePdf', ['id' => $id]);
     }
 }

@@ -99,6 +99,122 @@ export type UpdateAppointmentRequest = {
   }>;
 };
 
+/** Treść `POST /appointments/{id}/cancel`: `reason` bez wartości domyślnej, bo `client_cancelled` może oznaczać utratę zadatku. */
+export type CancelAppointmentRequest = {
+  expected_updated_at: string;
+  reason: "client_cancelled" | "service_unavailable" | "specialist_changed" | "other";
+  note?: string | null;
+};
+
+/** Treść `POST /services`: dokładnie jedno z `price` i `variants`. Kwoty w groszach. */
+export type CreateServiceRequest = {
+  location_ids: Array<string>;
+  name: string;
+  duration_minutes: number;
+  description?: string | null;
+  category?: string | null;
+  buffer_before_minutes?: number;
+  buffer_after_minutes?: number;
+  vat_rate_percent: number;
+  online_visibility?: "visible" | "hidden" | "disabled";
+  price?: {
+    mode: "fixed";
+    amount_cents: number;
+  } | {
+    mode: "from";
+    min_cents: number;
+  } | {
+    mode: "per_hour";
+    min_cents: number;
+  } | {
+    mode: "range";
+    min_cents: number;
+    max_cents: number;
+  };
+  variants?: {
+    label: string;
+    pricing: "fixed" | "per_unit";
+    unit?: string | null;
+    quantity_label?: string | null;
+    quantities?: Array<number>;
+    options: Array<{
+      id?: string;
+      name: string;
+      price_cents: number;
+    }>;
+  };
+};
+
+/** Treść `PATCH /services/{id}`: co najmniej jedno pole. */
+export type UpdateServiceRequest = {
+  name?: string;
+  description?: string | null;
+  category?: string | null;
+  duration_minutes?: number;
+  buffer_before_minutes?: number;
+  buffer_after_minutes?: number;
+  vat_rate_percent?: number;
+  online_visibility?: "visible" | "hidden" | "disabled";
+  price?: {
+    mode: "fixed";
+    amount_cents: number;
+  } | {
+    mode: "from";
+    min_cents: number;
+  } | {
+    mode: "per_hour";
+    min_cents: number;
+  } | {
+    mode: "range";
+    min_cents: number;
+    max_cents: number;
+  };
+  variants?: {
+    label: string;
+    pricing: "fixed" | "per_unit";
+    unit?: string | null;
+    quantity_label?: string | null;
+    quantities?: Array<number>;
+    options: Array<{
+      id?: string;
+      name: string;
+      price_cents: number;
+    }>;
+  } | null;
+};
+
+/** Treść `PUT /specialists/{id}/schedule`: siedem różnych dni. Dzień pracy ma obie godziny, dzień wolny żadnej. */
+export type UpdateWeeklyScheduleRequest = {
+  days: Array<{
+    day_of_week: number;
+    start_time?: string | null;
+    end_time?: string | null;
+    is_day_off: boolean;
+  }>;
+  confirm_unavailability_adjustment?: boolean;
+};
+
+/** Treść `PUT /specialists/{id}/schedule/overrides/{date}`. */
+export type UpdateScheduleDayRequest = {
+  start_time?: string | null;
+  end_time?: string | null;
+  is_day_off: boolean;
+  confirm_unavailability_adjustment?: boolean;
+};
+
+/** Treść `POST /specialists/{id}/time-off`: chwile z przesunięciem strefy, koniec po początku. */
+export type CreateTimeOffRequest = {
+  kind: "break" | "vacation" | "day_off" | "training" | "absence";
+  starts_at: string;
+  ends_at: string;
+};
+
+/** Treść `PATCH /specialists/{id}/time-off/{time_off_id}`. */
+export type UpdateTimeOffRequest = {
+  starts_at: string;
+  ends_at: string;
+};
+
 /** Treść zwrotu: numer zamówienia, z którego powstał obiekt; `reason` domyślnie „Zwrot w sklepie internetowym”. */
 export type VoidFundRequest = {
   external_order_id: string;
@@ -230,6 +346,192 @@ export type Appointment = {
   dry_run?: boolean;
 };
 
+/** Odwołana wizyta z decyzją o zadatku (`cancellation.deposit`). */
+export type CancelledAppointment = {
+  id: string | null;
+  location_id: string;
+  client_id: string | null;
+  status: string;
+  start: string;
+  end: string;
+  notes: string | null;
+  items: Array<{
+    id: string | null;
+    service_id: string;
+    service_name: string | null;
+    specialist_id: string | null;
+    duration_minutes: number | null;
+    variant: {
+      option_id: string;
+      quantity: number | null;
+    } | null;
+    price_cents: number | null;
+    discount: {
+      kind: "percent";
+      value: number;
+    } | {
+      kind: "amount";
+      value: number;
+    } | null;
+    final_price_cents: number | null;
+  }>;
+  total_cents: number;
+  deposit: {
+    required: boolean;
+    amount_cents: number | null;
+    status: string | null;
+  };
+  created_at: string | null;
+  updated_at: string | null;
+  dry_run?: boolean;
+  cancellation: {
+    reason: "client_cancelled" | "service_unavailable" | "specialist_changed" | "other";
+    cancelled_by: "client" | "salon";
+    deposit: {
+      outcome: "none" | "refund_full" | "refund_partial" | "forfeit";
+      paid_cents: number;
+      refund_cents: number;
+      kept_cents: number;
+      manual_refund: boolean;
+    };
+  };
+};
+
+/** Usługa jednego salonu z ceną, wariantami i stawką VAT. `price: null` = salon nie podał ceny. */
+export type ManagedService = {
+  id: string;
+  location_id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  duration_minutes: number;
+  duration_from_steps: boolean;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
+  vat_rate_percent: number;
+  online_visibility: "visible" | "hidden" | "disabled";
+  price: {
+    mode: "fixed";
+    amount_cents: number;
+  } | {
+    mode: "from";
+    min_cents: number;
+  } | {
+    mode: "per_hour";
+    min_cents: number;
+  } | {
+    mode: "range";
+    min_cents: number;
+    max_cents: number;
+  } | null;
+  variants: {
+    label: string;
+    pricing: "fixed" | "per_unit";
+    unit: string | null;
+    quantity_label: string | null;
+    quantities: Array<number>;
+    options: Array<{
+      id: string;
+      name: string;
+      price_cents: number;
+    }>;
+  } | null;
+  archived_at: string | null;
+  dry_run?: boolean;
+};
+
+/** Strona usług salonów. */
+export type ManagedServiceList = {
+  data: Array<ManagedService>;
+  next_cursor: string | null;
+};
+
+/** Utworzone usługi, po jednej na salon. */
+export type CreateServiceResponse = {
+  data: Array<ManagedService>;
+  dry_run: boolean;
+};
+
+/** Grafik osoby: wzorzec tygodnia, godziny w dniach okna i nieobecności bez powodu. */
+export type SpecialistSchedule = {
+  specialist_id: string;
+  display_name: string;
+  weekly_schedule: Array<{
+    day_of_week: number;
+    start_time: string | null;
+    end_time: string | null;
+    is_day_off: boolean;
+  }>;
+  days: Array<{
+    date: string;
+    start_time: string | null;
+    end_time: string | null;
+    is_day_off: boolean;
+    source: "weekly" | "override" | "none";
+  }>;
+  time_off: Array<{
+    id: string;
+    kind: "break" | "vacation" | "day_off" | "training" | "absence";
+    starts_at: string;
+    ends_at: string;
+  }>;
+};
+
+/** Strona grafików salonu. */
+export type ScheduleList = {
+  data: Array<SpecialistSchedule>;
+  next_cursor: string | null;
+};
+
+/** Skutek zmiany godzin dla niedostępności: `trim` = przycięta do `new_starts_at` i `new_ends_at`, `remove` = usunięta. */
+export type ScheduleAdjustment = {
+  action: "trim" | "remove";
+  time_off_id: string;
+  date: string;
+  starts_at: string;
+  ends_at: string;
+  new_starts_at: string | null;
+  new_ends_at: string | null;
+};
+
+/** Zapisany grafik tygodniowy i zmienione niedostępności. */
+export type WeeklyScheduleResponse = {
+  specialist_id: string;
+  weekly_schedule: Array<{
+    day_of_week: number;
+    start_time: string | null;
+    end_time: string | null;
+    is_day_off: boolean;
+  }>;
+  adjustments: Array<ScheduleAdjustment>;
+  dry_run: boolean;
+};
+
+/** Zapisany wyjątek dzienny i zmienione niedostępności. */
+export type ScheduleDayResponse = {
+  specialist_id: string;
+  date: string;
+  start_time: string | null;
+  end_time: string | null;
+  is_day_off: boolean;
+  adjustments: Array<ScheduleAdjustment>;
+  dry_run: boolean;
+};
+
+/** Nieobecność i wizyty, które z nią kolidują. `id: null` tylko w próbie dodania. */
+export type TimeOff = {
+  id: string | null;
+  specialist_id: string;
+  kind: "break" | "vacation" | "day_off" | "training" | "absence";
+  starts_at: string;
+  ends_at: string;
+  conflicting_appointments: Array<{
+    id: string;
+    start: string;
+  }>;
+  dry_run: boolean;
+};
+
 /** Wpis kalendarza salonu: wizyta bez notatek, cen i danych osobowych klientki. */
 export type CalendarEntry = {
   id: string;
@@ -308,10 +610,93 @@ export type Order = {
   passes: Array<Pass>;
 };
 
+/** Abonament salonu w Silku: plan, działające dodatki, konta i zużycie SMS oraz e-maili w tym miesiącu. */
+export type BillingSubscription = {
+  plan: string;
+  status: "trial" | "active" | "past_due" | "cancelled" | "expired" | "incomplete" | "incomplete_expired" | "none";
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
+  trial_ends_at: string | null;
+  addons: {
+    website: boolean;
+    client_app: boolean;
+    social_posts: boolean;
+    extra_users: number;
+  };
+  seats: {
+    used: number;
+    limit: number | null;
+  };
+  monthly_usage: {
+    sms: {
+      recipients_used: number;
+      free_pool_monthly: number;
+      free_remaining: number;
+      paid_remaining: number;
+      charge_net_cents: number;
+    };
+    email: {
+      recipients_used: number;
+      free_pool_monthly: number;
+      free_remaining: number;
+      paid_remaining: number;
+      charge_net_cents: number;
+    };
+  };
+  next_invoice: {
+    amount_cents: number;
+    currency: string;
+    charge_at: string | null;
+  } | null;
+};
+
+/** Płatność za abonament. Kwoty brutto w najmniejszej jednostce waluty. Adresy `pdf_url` i `hosted_url` otwierają się bez logowania. */
+export type BillingCharge = {
+  id: string;
+  number: string | null;
+  status: "draft" | "open" | "paid" | "uncollectible" | "void" | null;
+  amount_due_cents: number;
+  amount_paid_cents: number;
+  currency: string;
+  created_at: string;
+  period_start: string;
+  period_end: string;
+  pdf_url: string | null;
+  hosted_url: string | null;
+};
+
+/** Strona płatności, od najnowszej. */
+export type BillingChargeList = {
+  data: Array<BillingCharge>;
+  next_cursor: string | null;
+};
+
+/** Faktura VAT albo korekta wystawiona salonowi. `amount_cents` to kwota brutto. */
+export type BillingInvoice = {
+  id: string;
+  number: string | null;
+  type: "invoice" | "correction";
+  corrected_invoice_id: string | null;
+  charge_id: string | null;
+  amount_cents: number;
+  currency: string;
+  issued_at: string | null;
+  paid_at: string | null;
+  ksef_status: string | null;
+  ksef_number: string | null;
+  pdf_available: boolean;
+};
+
+/** Strona faktur, od najnowszej. */
+export type BillingInvoiceList = {
+  data: Array<BillingInvoice>;
+  next_cursor: string | null;
+};
+
 /** Jedyny kształt błędu API. Kody i statusy: `x-error-codes`. */
 export type ErrorBody = {
   error: {
-    code: "unauthorized" | "api_key_required" | "signature_required" | "signature_expired" | "signature_invalid" | "signature_replayed" | "signature_unavailable" | "ip_not_allowed" | "insufficient_scope" | "key_owner_not_authorized" | "feature_not_available_on_plan" | "tenant_suspended" | "module_disabled" | "rate_limited" | "invalid_request" | "invalid_cursor" | "not_found" | "idempotency_key_required" | "idempotency_key_reused" | "idempotency_in_progress" | "order_line_already_fulfilled" | "client_not_found" | "client_identity_required" | "client_limit_reached" | "vouchers_disabled" | "voucher_amount_out_of_range" | "issue_daily_limit_reached" | "passes_disabled" | "pass_template_not_sellable" | "pass_template_promotional" | "payment_exceeds_value" | "fund_partially_used" | "fund_already_closed" | "appointment_conflict" | "appointment_changed" | "appointment_rejected" | "internal_error" | "service_unavailable";
+    code: "unauthorized" | "api_key_required" | "signature_required" | "signature_expired" | "signature_invalid" | "signature_replayed" | "signature_unavailable" | "ip_not_allowed" | "insufficient_scope" | "key_owner_not_authorized" | "feature_not_available_on_plan" | "tenant_suspended" | "module_disabled" | "rate_limited" | "invalid_request" | "invalid_cursor" | "not_found" | "idempotency_key_required" | "idempotency_key_reused" | "idempotency_in_progress" | "order_line_already_fulfilled" | "client_not_found" | "client_identity_required" | "client_limit_reached" | "vouchers_disabled" | "voucher_amount_out_of_range" | "issue_daily_limit_reached" | "passes_disabled" | "pass_template_not_sellable" | "pass_template_promotional" | "payment_exceeds_value" | "fund_partially_used" | "fund_already_closed" | "appointment_conflict" | "appointment_changed" | "appointment_rejected" | "service_rejected" | "schedule_adjustment_required" | "schedule_rejected" | "invoice_pdf_unavailable" | "internal_error" | "service_unavailable";
     message: string;
     details?: Record<string, unknown>;
     request_id: string;
