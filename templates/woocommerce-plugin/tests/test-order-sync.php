@@ -33,6 +33,9 @@ function wp_remote_request(string $url, array $args): ?array
     if ($GLOBALS['offline'] ?? false) {
         return null;
     }
+    if ($GLOBALS['bad_gateway'] ?? false) {
+        return ['status' => 502, 'headers' => ['content-type' => 'text/html'], 'body' => '<html>Bad Gateway</html>'];
+    }
     $response = SilkCRM\Client::curlTransport($args['method'], $url, $args['headers'], $args['body'], (float) $args['timeout']);
     // Zapis dotarł, odpowiedź już nie.
     return ($GLOBALS['lost_reply'] ?? false) ? null : $response;
@@ -215,6 +218,17 @@ same([], $lost->notes, 'brak odpowiedzi bez alarmu');
 SilkCRM_Order_Sync::run_issue(605, 2);
 same(1, count($state(605)['passes']), 'ponowienie nie wydaje drugiego karnetu');
 same(1, noted($lost, 'wydano karnet, liczba wejść: 5'), 'ponowienie kończy zamówienie');
+
+// Strona 502 od pośrednika nie ma kodu Silka, ale to awaria chwilowa, nie odmowa.
+$scheduled = [];
+$gateway = new WC_Order(612, [121 => new WC_Order_Item_Product(VOUCHER, 1, 100.0, 100.0)]);
+$bad_gateway = true;
+SilkCRM_Order_Sync::run_issue(612);
+$bad_gateway = false;
+same([['silkcrm_issue', [612, 2]]], $scheduled, '502 = ponowienie w kolejce');
+same([], $gateway->notes, '502 bez alarmu');
+SilkCRM_Order_Sync::run_issue(612, 2);
+same(1, count($state(612)['vouchers']), 'po 502 powstaje jeden voucher');
 
 // Ta sama pozycja wydana wcześniej innym kluczem idempotencji.
 $known = new WC_Order(606, [61 => new WC_Order_Item_Product(PASS, 1, 500.0, 500.0)]);

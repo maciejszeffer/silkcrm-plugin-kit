@@ -56,13 +56,19 @@ final class SilkCRM_Order_Sync
         try {
             $work($order, self::client());
         } catch (SilkApiException | SilkClientException $error) {
-            if (in_array($error->errorCode, self::TRANSIENT_CODES, true) && $attempt < self::MAX_ATTEMPTS) {
+            if (self::is_transient($error) && $attempt < self::MAX_ATTEMPTS) {
                 as_schedule_single_action(time() + 60 * 2 ** $attempt, $hook, [$order_id, $attempt + 1], 'silkcrm');
                 return;
             }
             $what = $hook === 'silkcrm_void' ? 'unieważnić vouchera albo karnetu' : 'wydać vouchera albo karnetu';
             $order->add_order_note("SilkCRM: nie udało się {$what}. " . self::explain($error));
         }
+    }
+
+    /** Awaria pośrednika (np. 502 ze stroną HTML) nie niesie kodu Silka, więc rozstrzyga status. Ponowienie ma ten sam klucz idempotencji. */
+    private static function is_transient(SilkApiException|SilkClientException $error): bool
+    {
+        return in_array($error->errorCode, self::TRANSIENT_CODES, true) || ($error instanceof SilkApiException && $error->status >= 500);
     }
 
     public static function issue(WC_Order $order, Client $silk): void
