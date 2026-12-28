@@ -83,6 +83,16 @@ test("wywołania na symulatorze", async (t) => {
   }
 });
 
+test("próba dodania usługi niczego nie zostawia w cenniku", async (t) => {
+  const simulator = await startSimulator();
+  t.after(() => simulator.close());
+  const client = new SilkClient({ apiKey: "silk_sim_manager", signingSecret: "silk_sim_sig_manager", baseUrl: simulator.url });
+  const before = (await client.listManagedServices()).data;
+  const { body } = cases.calls.find((item: { name: string }) => item.name === "próba dodania usługi");
+  await client.createService(body, { idempotencyKey: "usluga:proba" });
+  assert.deepEqual((await client.listManagedServices()).data, before);
+});
+
 test("klucz i sekret nie wychodzą przez wypisanie klienta", () => {
   const client = new SilkClient({ apiKey: "silk_live_tajny", signingSecret: "silk_sig_tajny" });
   assert.ok(!inspect(client, { showHidden: true, depth: 9 }).includes("tajny"));

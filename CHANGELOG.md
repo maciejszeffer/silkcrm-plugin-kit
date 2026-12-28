@@ -8,6 +8,7 @@
 - Domyślny limit czasu klientów to 30 s zamiast 20 s, bo pobranie faktury trwa do 20 s.
 - Symulator: usługi, grafiki i odwołania zmieniają stan, trzy nowe klucze, a wolne terminy uwzględniają grafik i nieobecności. Oferta jest osobna dla każdego salonu, więc drugi salon z przykładu nie ma usług.
 - Szablon WooCommerce ponawia wydanie także po awarii serwera pośredniego (np. strona 502). Wcześniej uznawał ją za odmowę i czekał na człowieka.
+- Próba `createService` oddaje `id: null` dla usługi i jej nowych wariantów, tak jak API. Identyfikator wariantu podany w żądaniu zostaje.
 - Klient TypeScript wymaga parametrów, które wymaga API (`from`, `to`, `date`, `service_id`).
 - Symulator: zapisana wizyta pojawia się w kalendarzu i zajmuje termin; parametry odczytów są sprawdzane.
 

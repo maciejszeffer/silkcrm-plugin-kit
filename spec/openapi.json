@@ -2775,7 +2775,7 @@
       "post": {
         "operationId": "createService",
         "summary": "Dodaj usługę",
-        "description": "Dodaje usługę w każdym salonie z `location_ids`. Odpowiedź niesie po jednej pozycji na salon, każda z własnym `id`. Wymaga dwóch zakresów, `write:services` i `write:prices`, bo usługa zawsze ma cenę.\n\nPodaj dokładnie jedno z pól `price` i `variants`. Usługa z wariantami dostaje cenę „od” równą najtańszemu wariantowi. `vat_rate_percent` jest obowiązkowe: stawkę podaje salon, nie zgaduj jej.\n\nNowa usługa nie ma przypisanych specjalistek ani sprzętu. Dopóki salon nie przypisze jej w Ustawieniach, nie da się na nią umówić. Usługi nie da się usunąć przez API, więc najpierw wyślij żądanie z `Silk-Dry-Run: 1`.\n\nSalon spoza listy klucza albo innego konta to 404 `not_found` i żadna usługa nie powstaje.",
+        "description": "Dodaje usługę w każdym salonie z `location_ids`. Odpowiedź niesie po jednej pozycji na salon, każda z własnym `id`. Wymaga dwóch zakresów, `write:services` i `write:prices`, bo usługa zawsze ma cenę.\n\nPodaj dokładnie jedno z pól `price` i `variants`. Usługa z wariantami dostaje cenę „od” równą najtańszemu wariantowi. `vat_rate_percent` jest obowiązkowe: stawkę podaje salon, nie zgaduj jej.\n\nNowa usługa nie ma przypisanych specjalistek ani sprzętu. Dopóki salon nie przypisze jej w Ustawieniach, nie da się na nią umówić. Usługi nie da się usunąć przez API, więc najpierw wyślij żądanie z `Silk-Dry-Run: 1`. Odpowiedź próby ma `id: null`.\n\nSalon spoza listy klucza albo innego konta to 404 `not_found` i żadna usługa nie powstaje.",
         "tags": [
           "Usługi"
         ],
@@ -10729,6 +10729,257 @@
         ],
         "additionalProperties": false
       },
+      "CreatedService": {
+        "description": "Utworzona usługa jednego salonu. W dry-runie `id` usługi i `id` nowych wariantów to `null`, bo jeszcze nie powstały.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_from_steps": {
+            "type": "boolean"
+          },
+          "buffer_before_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "buffer_after_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "vat_rate_percent": {
+            "type": "number"
+          },
+          "online_visibility": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden",
+              "disabled"
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "fixed"
+                      },
+                      "amount_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "amount_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "from"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "per_hour"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "mode": {
+                        "type": "string",
+                        "const": "range"
+                      },
+                      "min_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      },
+                      "max_cents": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 99999999
+                      }
+                    },
+                    "required": [
+                      "mode",
+                      "min_cents",
+                      "max_cents"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "pricing": {
+                    "type": "string",
+                    "enum": [
+                      "fixed",
+                      "per_unit"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "quantity_label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "quantities": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "price_cents": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "price_cents"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "label",
+                  "pricing",
+                  "unit",
+                  "quantity_label",
+                  "quantities",
+                  "options"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "location_id",
+          "name",
+          "description",
+          "category",
+          "duration_minutes",
+          "duration_from_steps",
+          "buffer_before_minutes",
+          "buffer_after_minutes",
+          "vat_rate_percent",
+          "online_visibility",
+          "price",
+          "variants",
+          "archived_at"
+        ],
+        "additionalProperties": false
+      },
       "CreateServiceResponse": {
         "description": "Utworzone usługi, po jednej na salon.",
         "type": "object",
@@ -10736,7 +10987,7 @@
           "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ManagedService"
+              "$ref": "#/components/schemas/CreatedService"
             }
           },
           "dry_run": {

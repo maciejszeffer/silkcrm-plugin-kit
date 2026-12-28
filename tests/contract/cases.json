@@ -784,7 +784,8 @@
    "expect": {
     "status": 201,
     "data": {
-     "data.0.name": "Pedicure SPA"
+     "data.0.name": "Pedicure SPA",
+     "data.0.id": null
     },
     "dryRun": true
    },
@@ -802,20 +803,46 @@
    },
    "key": "usluga:1",
    "live": false,
-   "credentials": "manager",
-   "save": {
-    "probna": "data.0.id"
-   }
+   "credentials": "manager"
   },
   {
-   "name": "próba nie dodała usługi",
-   "operation": "getManagedService",
+   "name": "próba dodania usługi z wariantami",
+   "operation": "createService",
    "expect": {
-    "apiError": "not_found"
+    "status": 201,
+    "data": {
+     "data.0.id": null,
+     "data.0.price.min_cents": 1000,
+     "data.0.variants.options.0.id": "krotkie",
+     "data.0.variants.options.1.id": null
+    },
+    "dryRun": true
    },
-   "path": [
-    "$probna"
-   ],
+   "body": {
+    "location_ids": [
+     "8f1c0000-0000-4000-8000-000000000001"
+    ],
+    "name": "Pedicure SPA",
+    "duration_minutes": 75,
+    "vat_rate_percent": 23,
+    "variants": {
+     "label": "Długość",
+     "pricing": "fixed",
+     "options": [
+      {
+       "id": "krotkie",
+       "name": "Krótkie",
+       "price_cents": 1000
+      },
+      {
+       "name": "Długie",
+       "price_cents": 2000
+      }
+     ]
+    }
+   },
+   "key": "usluga:warianty",
+   "live": false,
    "credentials": "manager"
   },
   {
