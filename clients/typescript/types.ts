@@ -446,9 +446,52 @@ export type ManagedServiceList = {
   next_cursor: string | null;
 };
 
+/** Utworzona usługa jednego salonu. W dry-runie `id` usługi i `id` nowych wariantów to `null`, bo jeszcze nie powstały. */
+export type CreatedService = {
+  id: string | null;
+  location_id: string;
+  name: string;
+  description: string | null;
+  category: string | null;
+  duration_minutes: number;
+  duration_from_steps: boolean;
+  buffer_before_minutes: number;
+  buffer_after_minutes: number;
+  vat_rate_percent: number;
+  online_visibility: "visible" | "hidden" | "disabled";
+  price: {
+    mode: "fixed";
+    amount_cents: number;
+  } | {
+    mode: "from";
+    min_cents: number;
+  } | {
+    mode: "per_hour";
+    min_cents: number;
+  } | {
+    mode: "range";
+    min_cents: number;
+    max_cents: number;
+  } | null;
+  variants: {
+    label: string;
+    pricing: "fixed" | "per_unit";
+    unit: string | null;
+    quantity_label: string | null;
+    quantities: Array<number>;
+    options: Array<{
+      id: string | null;
+      name: string;
+      price_cents: number;
+    }>;
+  } | null;
+  archived_at: string | null;
+  dry_run?: boolean;
+};
+
 /** Utworzone usługi, po jednej na salon. */
 export type CreateServiceResponse = {
-  data: Array<ManagedService>;
+  data: Array<CreatedService>;
   dry_run: boolean;
 };
 

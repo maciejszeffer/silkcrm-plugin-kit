@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { OpenApi, Operation } from "../tools/spec.ts";
 import { exactlyOne, SimError, type Json } from "./errors.ts";
 import { dateWindow, localClock, ScheduleBook } from "./schedules.ts";
-import { ServiceBook } from "./services.ts";
+import { ServiceBook, withoutNewIds } from "./services.ts";
 
 const VOUCHER_MIN = 5_000;
 const VOUCHER_MAX = 50_000;
@@ -79,7 +79,8 @@ export class Salon {
   }
 
   /** W próbie nowe obiekty nie mają jeszcze identyfikatora. */
-  static hideNewIds(operation: Operation, result: Json): Json {
+  static hideNewIds(operation: Operation, result: Json, body: Json): Json {
+    if (operation.id === "createService") return { ...result, data: (result.data as Json[]).map((service) => withoutNewIds(service, body)) };
     if (operation.id === "createTimeOff") return { ...result, id: null };
     if (operation.id === "resolveClient") return result.created ? { ...result, client_id: null } : result;
     if (operation.id === "createVoucher" || operation.id === "createPass") {

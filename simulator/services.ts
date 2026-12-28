@@ -19,6 +19,14 @@ function withIds(variants: Json): Json {
 /** Usługa z wariantami dostaje cenę „od” równą najtańszemu z nich. */
 const cheapest = (variants: Json): Json => ({ mode: "from", min_cents: Math.min(...(variants.options as Option[]).map((option) => option.price_cents)) });
 
+/** Próba dodania: usługa i jej nowe warianty nie mają identyfikatora, zostają tylko podane w żądaniu. */
+export function withoutNewIds(service: Json, body: Json): Json {
+  const variants = service.variants as Json | null;
+  const given = new Set(((body.variants as Json | undefined)?.options as Option[] | undefined)?.map((option) => option.id));
+  const options = (variants?.options as Option[] | undefined)?.map((option) => ({ ...option, id: given.has(option.id) ? option.id : null }));
+  return { ...service, id: null, variants: variants && { ...variants, options } };
+}
+
 export class ServiceBook {
   services: Json[];
 

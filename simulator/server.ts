@@ -160,7 +160,7 @@ export async function startSimulator(port = 0): Promise<Simulator> {
     }
     const status = Number(Object.keys(operation.raw.responses).find((code) => code.startsWith("2")) ?? 200);
     const result = salon.run(operation, params, url.searchParams, body, dryRun);
-    if (dryRun) return { status, body: Salon.hideNewIds(operation, result), headers: dryHeader };
+    if (dryRun) return { status, body: Salon.hideNewIds(operation, result, body), headers: dryHeader };
     stored.set(slot, { fingerprint, status, body: result });
     return { status, body: result, headers: {} };
   }
